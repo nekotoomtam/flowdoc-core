@@ -1,0 +1,29 @@
+import type {ShapedText} from '../layout/textFlow.js';
+function utf8Length(text:string):number{
+ let length=0;for(const ch of text){const n=ch.codePointAt(0)!;length+=n<128?1:n<2048?2:n<65536?3:4;}return length;
+}
+export function byteOffsets(text:string):Map<number,number>{
+ if(!text.isWellFormed())throw Error('Malformed Unicode');
+ const map=new Map<number,number>();let b=0,u=0;
+ for(const ch of text){map.set(b,u);b+=utf8Length(ch);u+=ch.length;}map.set(b,u);return map;
+}
+export function decodeShape(raw:any,text:string,sizePt:number):ShapedText{
+ const offsets=byteOffsets(text);
+ const utf8Bytes=utf8Length(text);
+ if(!raw||raw.shaperRevision!=='rustybuzz-0.20.1'||!Number.isFinite(raw.unitsPerEm)||raw.unitsPerEm<=0||!Number.isFinite(raw.ascent)||!Number.isFinite(raw.descent)||!Array.isArray(raw.glyphs)||!raw.glyphs.length)throw Error('Invalid shape result');
+ const scale=sizePt/raw.unitsPerEm;
+ const starts:number[]=[...new Set<number>(raw.glyphs.map((g:any)=>g.cluster))].sort((a,b)=>a-b);
+ if(starts[0]!==0||starts.some(n=>!offsets.has(n)||n===utf8Bytes))throw Error('Invalid shape cluster');
+ let cursor=0,left=0,right=0,top=raw.ascent*scale,bottom=-raw.descent*scale;
+ const glyphs=raw.glyphs.map((g:any)=>{
+  if(!Number.isInteger(g.glyphId)||g.glyphId<=0||g.glyphId>65535||![g.xAdvance,g.yAdvance,g.xOffset,g.yOffset].every(Number.isFinite)||g.yAdvance!==0||g.xAdvance<0)throw Error('Unsupported glyph metrics');
+  if(g.ink!==null){
+   if(!g.ink||![g.ink.xMin,g.ink.xMax,g.ink.yMin,g.ink.yMax].every(Number.isFinite))throw Error('Missing glyph ink');
+   left=Math.min(left,cursor+(g.xOffset+g.ink.xMin)*scale);right=Math.max(right,cursor+(g.xOffset+g.ink.xMax)*scale);
+   top=Math.max(top,(g.yOffset+g.ink.yMax)*scale);bottom=Math.max(bottom,-(g.yOffset+g.ink.yMin)*scale);
+  }
+  cursor+=g.xAdvance*scale;
+  return {glyphId:g.glyphId,advancePt:g.xAdvance*scale,offsetXPt:g.xOffset*scale,offsetYPt:g.yOffset*scale,clusterStartOffset:offsets.get(g.cluster)!,clusterEndOffset:offsets.get(starts[starts.indexOf(g.cluster)+1]??utf8Bytes)!};
+ });
+ return {glyphs,ascentPt:top,descentPt:bottom,inkLeftPt:left,inkRightPt:right,glyphInkBoundsPt:raw.glyphs.map((g:any)=>g.ink?{left:(g.xOffset+g.ink.xMin)*scale,right:(g.xOffset+g.ink.xMax)*scale}:null)};
+}
