@@ -1,3 +1,4 @@
+import {ruleBorder} from './line.js';
 import {paperSizePt} from '../composition/paperSize.js';
 import {columnRuleTable} from '../composition/columnRules.js';
 import type { Issue } from '../result.js';
@@ -167,6 +168,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 emitItem(item, x, at, width) {
                     if (item.kind === 'text-line') {
                         emitLine(item.line, x, at);
+                        return;
+                    }
+                    if(item.kind==='rule'){
+                        const border=ruleBorder(item.nodeId,item.rule,x,at);
+                        if(border)(current.borders??=[]).push(border);
                         return;
                     }
                     const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : undefined;

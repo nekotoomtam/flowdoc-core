@@ -58,7 +58,7 @@ export function buildSections(intent: ExportIntent) {
                         if((cell.props.rowSpan??1)>1)fail('DOCX_CAPABILITY_UNSUPPORTED','nodes.'+cid,'Cover vertical merge height is not bounded');
                         const width=(mapped.columnTwips.slice(col,col+span).reduce((a,b)=>a+b,0)-padding.left-padding.right)/20;
                         let extent=(padding.top+padding.bottom)/20;
-                        for(const child of cell.childIds){const c=nodes[child];extent+=c.type==='image'?toPoints(c.props.height)+1:coverText(child,width);}
+                        for(const child of cell.childIds){const c=nodes[child];extent+=c.type==='image'?toPoints(c.props.height)+1:c.type==='line'?nativeRule(c,width).heightPt:coverText(child,width);}
                         rowHeight=Math.max(rowHeight,extent+(!cell.childIds.length||nodes[cell.childIds.at(-1)].type==='image'?1:0));
                     }used+=rowHeight;}
                     used+=1; // Native table closure/separator footprint.

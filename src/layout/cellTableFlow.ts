@@ -38,6 +38,18 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  }
  const headerCount=t.props.headerRowCount,headerCells=cells.filter(c=>c.row<headerCount);
  const body=cells.filter(c=>c.row>=headerCount).map(c=>({...c,row:c.row-headerCount}));
+ // Index only opted-in paragraphs. Offsets remain live as lines flow between pages.
+ const keptParagraphs: {cell:Cell; first:Cell['lines'][number]; last:Cell['lines'][number]}[] = [];
+ for (const cell of body) {
+  for (let i = 0; i < cell.lines.length;) {
+   const first = cell.lines[i++]!;
+   const block = d.nodes[first.line.nodeId];
+   if (block?.type !== 'text-block' || !block.props.keepTogether) continue;
+   let last = first;
+   while (i < cell.lines.length && cell.lines[i]!.line.nodeId === block.id) last = cell.lines[i++]!;
+   if (last !== first) keptParagraphs.push({cell, first, last});
+  }
+ }
  const labelsById=new Map(body.filter(c=>c.label).map(c=>[c.id,c]));
  const rowIds=t.rowIds.slice(headerCount);
  const rowPositions=new Map(rowIds.map((id,i)=>[id,i]));
@@ -89,7 +101,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   const row=Math.min(rowIds.length-1,Math.max(0,ys.findLastIndex(y=>y<=from+eps)));
   const cursors=unfinished.filter(c=>c.row<=row&&c.row+c.rowSpan>row).map(c=>{
    const item=c.lines.find(l=>!l.drawn)!.line,extra={tableId:t.id,rowId:rowIds[c.row]!,cellId:c.id};
-   return formatCursor(d,item.nodeId,item.kind==='image-frame'?'image':'text',{...extra,...(item.kind==='text-line'?{lineIndex:c.lines.filter(l=>l.line.nodeId===item.nodeId&&l.drawn).length,...(item.line.run?.sourceStart===undefined?{}:{sourceOffset:item.line.run.sourceStart})}:{})});
+   return formatCursor(d,item.nodeId,item.kind==='image-frame'?'image':item.kind==='rule'?'node':'text',{...extra,...(item.kind==='text-line'?{lineIndex:c.lines.filter(l=>l.line.nodeId===item.nodeId&&l.drawn).length,...(item.line.run?.sourceStart===undefined?{}:{sourceOffset:item.line.run.sourceStart})}:{})});
   });
   if(pendingLabel){const c=pendingLabel;const n=d.nodes[c.id];if(n?.type==='table-cell')cursors.unshift(formatCursor(d,n.childIds[0]!,'text',{tableId:t.id,rowId:rowIds[c.row]!,cellId:c.id}));}
   const actual=cursors.some(c=>c.kind==='image')?'image-does-not-fit':reason;
@@ -158,6 +170,30 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   // Relax only when no legal two-line split fits even a fresh usable page.
   let paragraphCut=true;
   while(paragraphCut){paragraphCut=false;
+   for (const {cell, first: firstItem, last} of keptParagraphs) {
+    if (firstItem.drawn) continue;
+    const base = g.ys[cell.row]!;
+    const start = base + firstItem.offset - cell.padding.top;
+    const end = base + last.offset + last.line.heightPt + cell.padding.bottom;
+    if (cut <= start + eps || cut >= end - eps) continue;
+
+    // Roll back to a legal boundary if the paragraph starts inside a protected row.
+    let before = Math.max(start, from);
+    let after = end;
+    for (let i = cell.row; i < cell.row + cell.rowSpan; i++) {
+     const row = d.nodes[rowIds[i]!];
+     if (row?.type !== 'table-row' || row.props.allowBreak) continue;
+     const top = g.ys[i]!, bottom = g.ys[i + 1]!;
+     if (before > top + eps && before < bottom - eps) before = Math.max(from, top);
+     if (after > top + eps && after < bottom - eps) after = bottom;
+    }
+    const nextHeader = t.props.repeatHeaderRows || (first && before <= from + eps) ? headerHeight : 0;
+    const freshCapacity = (s.nextCapacity ?? (s.bottom - s.top)) - nextHeader;
+    // An oversized paragraph must retain ordinary pagination on a fresh page.
+    if (!s.bounded && (after - before > freshCapacity + eps ||
+        (before <= from + eps && s.y <= s.top + eps && freshCapacity <= capacity + eps))) continue;
+    if (before < cut - eps) { cut = before; paragraphCut = true; }
+   }
    for(const c of body){const row=d.nodes[rowIds[c.row]!];
     if(c.rowSpan!==1||c.label||row?.type!=='table-row'||!row.props.allowBreak)continue;
     const base=g.ys[c.row]!;

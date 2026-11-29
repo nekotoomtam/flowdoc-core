@@ -330,7 +330,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(/^[0-9a-fA-F]{6}$/.test(p.fillColor), at + '.props.fillColor', 'Invalid RGB');
                 idList(n.childIds, at + '.childIds');
                 for (const cid of n.childIds)
-                    visit(cid, ['text-block', 'image'], available, true);
+                    visit(cid, ['text-block', 'image', 'line'], available, true);
             }
             else if (n.type === 'columns' && band) {
                 keys(n, ['id', 'type', 'props', 'columns'], at);

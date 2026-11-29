@@ -5,7 +5,9 @@ import {measureText} from './measureText.js';
 import type {MeasuredLine} from './measureText.js';
 import {LayoutError} from './textFlow.js';
 import type {TextRuntime} from './textFlow.js';
+import {measureRule} from './line.js';
 export type MeasuredCellItem=
+ | {kind:'rule';nodeId:string;heightPt:number;rule:ReturnType<typeof measureRule>}
  | {kind:'text-line';nodeId:string;heightPt:number;line:MeasuredLine}
  | {kind:'image-frame';nodeId:string;heightPt:number;frameWidth:number;align:'left'|'center'|'right';resourceId:string};
 export interface PaddingPt {top:number;right:number;bottom:number;left:number}
@@ -28,7 +30,10 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
     items.push({kind:'text-line',nodeId:id,heightPt:line.heightPt,line});
    }
   }
-  else if(n?.type==='image'){
+  else if(n?.type==='line'){
+   const rule=measureRule(n,contentWidth);
+   items.push({kind:'rule',nodeId:id,heightPt:rule.height,rule});
+  }else if(n?.type==='image'){
    const frameWidth=toPt(n.props.width),heightPt=toPt(n.props.height);
    if(frameWidth>contentWidth+1e-6)throw new LayoutError(id,'Image frame exceeds cell content width');
    items.push({kind:'image-frame',nodeId:id,heightPt,frameWidth,align:n.props.align??'left',resourceId:n.props.resourceId});

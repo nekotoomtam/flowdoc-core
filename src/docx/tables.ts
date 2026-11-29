@@ -1,3 +1,4 @@
+import {nativeRule} from './native-rule.js';
 import { required } from './types.js';
 import {resolveTableStroke,legacyTableStrokeGeometry} from '../composition/strokeStyle.js';
 import {nativeStroke} from './borders.js';
@@ -184,7 +185,10 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                             children.push(take(buildTextParagraph(intent,child,{scope,spaceBeforeTwips:offsets.before,spaceAfterTwips:offsets.after,...(navigation?{navigation}:{})})).paragraph);
                         else if (nodes[child].type === 'text-block'&&plan)
                             children.push(...textParts(intent, child, plan, plan.keptRows[nodeId]?.includes(rid), navigation, row < n.props.headerRowCount || !nodes[rid].props.allowBreak || (n.rowGroups ?? []).some((g: any) => g.keepStart && g.prefixRowIds.length > 0 && g.rowIds.includes(rid)) || (c.props.rowSpan ?? 1) > 1 || (c.props.colSpan ?? 1) > 1 || plan.edges.some(e => e.from === nodeId || e.to === nodeId),offsets));
-                        else if (nodes[child].type === 'image')
+                        else if(nodes[child].type==='line'){
+                            const width=(grid.slice(col,col+pos.span).reduce((sum,n)=>sum+n,0)-space.nativeLeftTwips-space.nativeRightTwips)/20;
+                            children.push(nativeRule(nodes[child],width).paragraph);
+                        }else if (nodes[child].type === 'image')
                             children.push(take(buildImageParagraph(intent,child,scope,inBand&&bandCellOffsets?offsets:undefined)).paragraph);
                         else
                             fail('DOCX_CAPABILITY_UNSUPPORTED', 'nodes.' + child, 'Unsupported cell content');

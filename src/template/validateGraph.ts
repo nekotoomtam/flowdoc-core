@@ -64,7 +64,8 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
   }else if(n.type==='text-block'){
    const flowingParagraph=(ctx.assembly||ctx.resolved)&&!ctx.bandText&&object(n.props)&&n.props.heightMode!=='fixed';
    const inlineStyleAllowed=!ctx.bandText&&(cellTextIds.has(id)||(flowingParagraph&&Array.isArray(n.children)&&n.children.every((child:any)=>['text','field-ref','line-break'].includes(child?.type))));
-   if(!keys(n,['id','type','role','props','children'])||!object(n.role)||!keys(n.role,['role'])||n.role.role!=='paragraph'||!object(n.props)||!keys(n.props,ctx.links?['textStyleId','sizing',...(ctx.heightModes?['heightMode','height','verticalAlign']:[]),'anchorId',...(ctx.contents?['toc']:[]),...(ctx.bandText||cellTextIds.has(id)||flowingParagraph?['textAlign']:[]),...(ctx.bandText?['pageFieldLayout']:[]),...(ctx.bandText&&cellTextIds.has(id)?['outline']:[])]:['textStyleId','sizing'])||!name(n.props.textStyleId)||!own(ctx.styles,n.props.textStyleId)||!Array.isArray(n.children)){fail(p);continue;}
+   if(!keys(n,['id','type','role','props','children'])||!object(n.role)||!keys(n.role,['role'])||n.role.role!=='paragraph'||!object(n.props)||!keys(n.props,ctx.links?['textStyleId','sizing',...(ctx.heightModes?['heightMode','height','verticalAlign']:[]),'anchorId',...(ctx.contents?['toc']:[]),...(ctx.bandText||cellTextIds.has(id)||flowingParagraph?['textAlign']:[]),...(!ctx.bandText&&cellTextIds.has(id)?['keepTogether']:[]),...(ctx.bandText?['pageFieldLayout']:[]),...(ctx.bandText&&cellTextIds.has(id)?['outline']:[])]:['textStyleId','sizing'])||!name(n.props.textStyleId)||!own(ctx.styles,n.props.textStyleId)||!Array.isArray(n.children)){fail(p);continue;}
+   if(own(n.props,'keepTogether')&&typeof n.props.keepTogether!=='boolean')fail(p+'.props.keepTogether');
    if(own(n.props,'outline')&&typeof n.props.outline!=='boolean')fail(p+'.props.outline');
    if(own(n.props,'textAlign')&&!['left','center','right'].includes(n.props.textAlign))fail(p+'.props.textAlign');
    if(own(n.props,'pageFieldLayout')&&(n.props.pageFieldLayout!=='compact'||!n.children.some((c:any)=>c?.type==='system-page-field')))fail(p+'.props.pageFieldLayout');
@@ -135,7 +136,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
     if(!ctx.cellContent||!object(padding)||!keys(padding,['top','right','bottom','left']))fail(p+'.props.padding');
     else for(const [side,v] of Object.entries(padding))if(!object(v)||!keys(v,['value','unit'])||!['pt','mm'].includes(v.unit)||typeof v.value!=='number'||!Number.isFinite(v.value)||v.value<0||!Number.isFinite(toPt(v as any)))fail(p+'.props.padding.'+side);
    }
-   children=refs(n.childIds,p+'.childIds');for(const cid of children)if(!own(nodes,cid)||!['text-block',...(ctx.cellContent?['image']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[cid]?.type))fail(p+'.childIds');
+   children=refs(n.childIds,p+'.childIds');for(const cid of children)if(!own(nodes,cid)||!['text-block',...(ctx.cellContent?['image','line']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[cid]?.type))fail(p+'.childIds');
   }else fail(p+'.type');
   edges.set(id,children);
   for(const cid of children){if(!own(nodes,cid))fail(p+'.references');parents.set(cid,(parents.get(cid)??0)+1);}

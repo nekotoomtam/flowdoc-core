@@ -1,4 +1,4 @@
-import {measureRule} from './line.js';
+import {measureRule,ruleBorder} from './line.js';
 import {strokePaintProps} from '../composition/strokeStyle.js';
 import {measurePageFieldText,type RelativePageField} from './measurePageFieldText.js';
 import type {ResolvedBand,TextStyle} from '../composition/resolvedDocument.js';
@@ -53,6 +53,8 @@ export async function measurePageBand(b:ResolvedBand,styles:Record<string,TextSt
       }
       const run=item.line.run;
       if(run)out.commands.push({...run,id:`band-run-${serial++}`,bounds:{...run.bounds,xPt:left+run.bounds.xPt,yPt:y}});
+     }else if(item.kind==='rule'){
+      const border=ruleBorder(item.nodeId,item.rule,left,y);if(border)out.borders.push(border);
      }else emitImage(item.nodeId,item.resourceId,item.align,item.frameWidth,item.heightPt,left,y,available);
     }
    });
