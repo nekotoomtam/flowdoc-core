@@ -6,6 +6,8 @@ import type { DrawDocument, DrawPage, Glyph } from '../pdf/drawContract.js';
 
 export interface ShapedText {glyphs:Glyph[];ascentPt:number;descentPt:number;inkLeftPt?:number;inkRightPt?:number;glyphInkBoundsPt?:({left:number;right:number}|null)[]}
 export interface TextRuntime {
+ browserCache?:import('./browserLayoutCache.js').BrowserLayoutCache;
+ checkpoint?():Promise<void>;
  /** Internal, opt-in measurement experiment. Not a document contract or a Word compatibility guarantee. */
  spacingProbe?:{
   lineBox?(nodeId:string,style:import('../composition/resolvedDocument.js').TextStyle):{heightPt:number;baselineOffsetPt:number}|undefined;

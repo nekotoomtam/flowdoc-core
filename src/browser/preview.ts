@@ -12,10 +12,13 @@ export {selectFont} from '../fonts/selection.js';
 export {scriptSpans} from '../runtime/scriptSpans.js';
 export {decodeShape} from '../runtime/decodeShape.js';
 
+import {BrowserLayoutCache} from '../layout/browserLayoutCache.js';
+export function createBrowserLayoutCache(){return new BrowserLayoutCache();}
+
 // The host owns its font runtime. Yield on cache hits as well as native calls
 // so the worker can process newer input while finishing a long document.
 export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRuntime,
-  onPageClosed?: (partial:DrawDocument)=>void,signal?:AbortSignal):Promise<DrawDocument>{
+  onPageClosed?: (partial:DrawDocument)=>void,signal?:AbortSignal,browserCache?:BrowserLayoutCache):Promise<DrawDocument>{
   const cache=cacheTextRuntime(base);
   let deadline=performance.now()+8;
   async function checkpoint(){
@@ -26,7 +29,7 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
     signal?.throwIfAborted();
   }
   const runtime:TextRuntime={
-    ...cache,
+    ...cache,checkpoint,...(browserCache&&!base.spacingProbe?{browserCache}:{}),
     async breaks(text){await checkpoint();return cache.breaks(text);},
     async shape(text,font,size){await checkpoint();return cache.shape(text,font,size);},
   };

@@ -1,6 +1,7 @@
 import {toPt} from '../composition/resolvedDocument.js';
 import type {ResolvedDocument,CellPadding} from '../composition/resolvedDocument.js';
 import {measureStyledCell} from './measureStyledCell.js';
+import {fontIdForStyle} from '../fonts/selection.js';
 import {measureText} from './measureText.js';
 import type {MeasuredLine} from './measureText.js';
 import {LayoutError} from './textFlow.js';
@@ -21,7 +22,13 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
   if(n?.type==='text-block'){
    const inset=n.props.outline?2:0,width=contentWidth-2*inset;
    if(inset&&width<=0)throw new LayoutError(id,'Text outline exceeds cell content width');
-   const lines=n.children.some(c=>c.type==='text'&&(c.textStyleId||c.styleOverride))?await measureStyledCell(n,d.styles,width,runtime):await measureText(n,d.styles[n.props.textStyleId]!,width,runtime);
+   const style=d.styles[n.props.textStyleId]!;
+   const plain=()=>measureText(n,style,width,runtime);
+   const styled=n.children.some(c=>c.type==='text'&&(c.textStyleId||c.styleOverride));
+   const cache=runtime.browserCache;
+   const lines=styled?await measureStyledCell(n,d.styles,width,runtime):
+    cache&&n.children.every(c=>c.type==='text'||c.type==='line-break')
+     ?await cache.measure(n,style,width,fontIdForStyle(style,runtime),plain):await plain();
    for(const measured of lines){
     // Align within the padded cell, using ink bounds rather than character count.
     const remaining=width-(measured.occupiedWidthPt??0),offset=inset+(n.props.textAlign==='center'?remaining/2:n.props.textAlign==='right'?remaining:0);
