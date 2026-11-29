@@ -1,3 +1,4 @@
+import {isPaperSize,paperSizePt} from './paperSize.js';
 import { validateRowGroupMetadata } from './validateRowGroupMetadata.js';
 import {validateFormatInstances} from './validateFormatInstances.js';
 import type {ResolvedDocument} from './resolvedDocument.js';
@@ -9,6 +10,7 @@ import { isJson } from '../template/checks.js';
 import {isFontSelection} from '../fonts/validateSelection.js';
 import type { Issue } from '../result.js';
 import {validEndingArea} from './endingArea.js';
+import {validColumnRuleScope} from './columnRules.js';
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const name = (v: unknown) => typeof v === 'string' && v.length > 0;
@@ -54,6 +56,12 @@ export function validateResolvedDocument(input: unknown): Issue[] {
     validateSections(d, issues);
     if(!issues.length)issues.push(...validateFormatInstances(d as ResolvedDocument));
     if(!issues.length){
+        const document=d as ResolvedDocument;
+        for(const [index,section] of document.sections!.entries())
+            if(!validColumnRuleScope(section,document))issues.push({code:'LAYOUT_FAILED',
+                path:`sections[${index}].rootIds`,message:'Column continuation requires one unmerged body grid and a repeating table footer'});
+    }
+    if(!issues.length){
         const scopes=new Set<string>();
         for(const node of Object.values(d.nodes) as any[])if(node.type==='table-of-contents'){
             const key=node.props.scope.kind==='document'?'document':'section:'+d.sourceMap[node.id].sectionId;
@@ -75,7 +83,7 @@ export function validateBookStyles(d: Record<string, any>): Issue[] {
     const issues: Issue[] = [];
     const fail = (path: string) => issues.push({ code: "LAYOUT_FAILED", path, message: "Invalid page or text style" });
     const page = d.book?.page;
-    if (!object(d.book) || !keys(d.book, ['contentSlot', 'page']) || d.book.contentSlot !== 'body' || !object(page) || !keys(page, ['size', 'orientation', 'margin']) || page.size !== 'A4' || !['portrait', 'landscape'].includes(page.orientation) || !object(page.margin))
+    if (!object(d.book) || !keys(d.book, ['contentSlot', 'page']) || d.book.contentSlot !== 'body' || !object(page) || !keys(page, ['size', 'orientation', 'margin']) || !isPaperSize(page.size) || !['portrait', 'landscape'].includes(page.orientation) || !object(page.margin))
         fail('book');
     else {
         if (!keys(page.margin, ['top', 'right', 'bottom', 'left']))
@@ -88,8 +96,8 @@ export function validateBookStyles(d: Record<string, any>): Issue[] {
             else
                 values[side] = v.value * (v.unit === 'mm' ? 72 / 25.4 : 1);
         }
-        const [w, h] = page.orientation === 'portrait' ? [210, 297] : [297, 210];
-        if ((values.left ?? Infinity) + (values.right ?? Infinity) >= w! * 72 / 25.4 || (values.top ?? Infinity) + (values.bottom ?? Infinity) >= h! * 72 / 25.4)
+        const [w,h]=paperSizePt({size:page.size,orientation:page.orientation});
+        if ((values.left ?? Infinity) + (values.right ?? Infinity) >= w || (values.top ?? Infinity) + (values.bottom ?? Infinity) >= h)
             fail('book.page.margin');
     }
     if (!object(d.styles)) {
@@ -97,13 +105,15 @@ export function validateBookStyles(d: Record<string, any>): Issue[] {
         return issues;
     }
     for (const [id, s] of Object.entries(d.styles)) {
+        if(object(s)&&((s.color!==undefined&&(typeof s.color!=='string'||!/^[0-9a-f]{6}$/i.test(s.color)))||
+            (s.underline!==undefined&&typeof s.underline!=='boolean')))fail('styles.'+id);
         if(d.schemaVersion===2){
-            if(!object(s)||!keys(s,['font','fontSize','lineHeightPt'])||!isFontSelection(s.font))
+            if(!object(s)||!keys(s,['font','fontSize','lineHeightPt', 'color', 'underline'])||!isFontSelection(s.font))
                 issues.push({code:'INVALID_FONT_SELECTION',path:'/styles/'+id.replaceAll('~','~0').replaceAll('/','~1')+'/font',message:'Invalid font selection'});
             if(!object(s)||!object(s.fontSize)||!keys(s.fontSize,['value','unit'])||s.fontSize.unit!=='pt'||!number(s.fontSize.value)||!number(s.lineHeightPt))fail('styles.'+id);
             continue;
         }
-        if (!object(s) || !keys(s, ['fontFamilyKey', 'fontWeight', 'fontStyle', 'fontSize', 'lineHeightPt']) || s.fontFamilyKey !== 'sarabun' || !['normal', 'bold'].includes(s.fontWeight) || (s.fontStyle !== undefined && !['normal', 'italic'].includes(s.fontStyle)) || !object(s.fontSize) || !keys(s.fontSize, ['value', 'unit']) || s.fontSize.unit !== 'pt' || !number(s.fontSize.value) || !number(s.lineHeightPt))
+        if (!object(s) || !keys(s, ['fontFamilyKey', 'fontWeight', 'fontStyle', 'fontSize', 'lineHeightPt', 'color', 'underline']) || s.fontFamilyKey !== 'sarabun' || !['normal', 'bold'].includes(s.fontWeight) || (s.fontStyle !== undefined && !['normal', 'italic'].includes(s.fontStyle)) || !object(s.fontSize) || !keys(s.fontSize, ['value', 'unit']) || s.fontSize.unit !== 'pt' || !number(s.fontSize.value) || !number(s.lineHeightPt))
             fail('styles.' + id);
     }
     return issues;
@@ -117,13 +127,14 @@ function validateSections(d: Record<string, any>, issues: Issue[]): void {
     const seen = new Set<string>(), roots: string[] = [], members = new Map<string, string>();
     for (const [i, s] of d.sections.entries()) {
         const p = `sections[${i}]`;
-        if (!object(s) || !keys(s, [...(['definitionId','instanceKey','sectionKey']),'endingArea','sectionId', 'pageLayoutId', 'page', 'rootIds', ...(['numbering']), ...(['headerMode', 'footerMode']), ...(['header', 'footer']), ...(['role', 'sourceKind'])]) || !name(s.sectionId) || s.sectionId.includes('~') || seen.has(s.sectionId) || !name(s.pageLayoutId) || s.pageLayoutId.includes('~') || !Array.isArray(s.rootIds) || !s.rootIds.every(name)) {
+        if (!object(s) || !keys(s, [...(['definitionId','instanceKey','sectionKey']),'endingArea','bodySideBorders','sectionId', 'pageLayoutId', 'page', 'rootIds', ...(['numbering']), ...(['headerMode', 'footerMode']), ...(['header', 'footer']), ...(['role', 'sourceKind'])]) || !name(s.sectionId) || s.sectionId.includes('~') || seen.has(s.sectionId) || !name(s.pageLayoutId) || s.pageLayoutId.includes('~') || !Array.isArray(s.rootIds) || !s.rootIds.every(name)) {
             fail(p);
             continue;
         }
         if ((!['body', 'cover'].includes(s.role) || !['authored', 'blank'].includes(s.sourceKind) || (s.role === 'cover' && (i !== 0 || s.sourceKind !== 'authored')) || (s.sourceKind === 'blank' && s.rootIds.length)))
             fail(p);
         if(!validEndingArea(s,d as ResolvedDocument))fail(p+'.endingArea');
+        if(Object.hasOwn(s,'bodySideBorders')&&typeof s.bodySideBorders!=='boolean')fail(p+'.bodySideBorders');
         for (const k of ['headerMode', 'footerMode'])
             if (!['all', 'first', 'continuation', 'none'].includes(s[k]))
                 fail(p + '.' + k);

@@ -1,12 +1,10 @@
-# FlowDoc Core 0.5.5 template entrypoint
+# FlowDoc Core 0.6.0 template entrypoint
 
 ## Authority Boundary
 
 Owner: flowdoc-core. This file locates this package's implemented contract and runnable examples. Project Control owns the complete cross-repository authoring documentation and release acceptance; this guide does not publish templates or certify visual output.
 
-This describes package0.5.5; the earlier v0.5.2 release remains frozen. Identify
-the exact source and archive checksum and verify the matching v0.5.5 snapshot/tag,
-not version number alone. It includes optional
+Package 0.6.0 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
 Ordinary pt rendering is unchanged. See the root README for the exact native
@@ -14,6 +12,18 @@ helper/session contract and font-height API inputs/errors. Service owns task
 storage, credentials, streaming delivery and process supervision.
 Height adjustment does not keep text width, wrapping, or line clearance constant.
 Release identity is established by the matching snapshot/tag after the release gates.
+
+### Oracle Lab overlays
+
+The active 0.5.5 archive was built from `0dd25d3`. The files in
+`deploy/oracle-lab/background-runtime/` preserve the Lab overlays for that
+archive. `sections.js` replaces `dist/docx/sections.js` in the installed copy.
+The Eagletainer API also binds `createPdfEngine.js`, `writePdf.js`, and
+`writePdfTo.js` over their `dist/pdf/` counterparts and `writer.js` over
+`dist/docx/writer.js`. The background helper lives at
+`/lab/background-runtime/section-background.mjs` in that container and reads
+the corresponding Lab assets and publication bindings. The template-specific
+pagination allowance and background files are Lab configuration.
 
 ### 0.5.5 merged group-label inset boundary
 

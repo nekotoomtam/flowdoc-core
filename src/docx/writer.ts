@@ -1,3 +1,4 @@
+import {sourceGraph} from './fields.js';
 import { required } from './types.js';
 import {readingMeasurementReceipt} from './reading-measurements.js';
 import {toPoints} from './units.js';
@@ -199,18 +200,20 @@ export async function writeDocx(intent: ExportIntent, sink: DocxSink, options: W
         }
         const adaptations: any[] = [...receiptFacts.endingAreas,...baselineReceipts(intent),...sourceLayoutReceipts(intent), ...receiptFacts.omittedSections.map(s => ({kind: 'empty-section-omission', ...s})), ...receiptFacts.receipts.flatMap(s => s.tableSpaces.map((t: any) => ({ kind: 'table-space-policy', ...t })))], columnPaths = new Set<string | undefined>();
         for (const table of intent.tables) {
-            const source: any = (intent.document.nodes as any)[table.nodeId];
+            const source=sourceGraph(intent,table.scope)[table.nodeId];
             for (const group of source.rowGroups ?? []) if (group.groupLabel) {
                 // Native vertical merges keep one logical label, even if Word
                 // paginates its rows. No invented continuation text or keep-all.
                 adaptations.push({ kind: 'group-label-native-merge', nodeId: table.nodeId, groupId: group.groupId, groupIndex: group.groupIndex, cellId: group.groupLabel.cellId, memberCount: group.groupLabel.memberCount, policy: 'native-rowspan', continuationLabel: 'not-repeated', wordVerified: false });
             }
-            table.columnTwips.forEach((twips, i) => { const path = 'document.nodes.' + table.nodeId + '.columns.' + i + '.width', length = source.columns[i].width, pt = length.unit === 'pt' ? length.value : length.value * 72 / 25.4; columnPaths.add(path); if (twips / 20 !== pt)
+            table.columnTwips.forEach((twips, i) => { const path = 'document.'+table.scope+'.' + table.nodeId + '.columns.' + i + '.width', length = source.columns[i].width, pt = length.unit === 'pt' ? length.value : length.value * 72 / 25.4; columnPaths.add(path); if (twips / 20 !== pt)
                 adaptations.push({ kind: 'column-grid-quantization', path, source: length, twips, errorPt: twips / 20 - pt }); });
         }
         for (const [id, style] of Object.entries(intent.styles)) {
             if (style.font.nativeFamily) adaptations.push({kind:'native-weight-family',styleId:id,sourceFamily:style.font.family,nativeFamily:style.font.nativeFamily,weight:style.font.weight,fontSha256:style.font.sha256,bytesChanged:false,wordVerified:false});
-            const sourcePt = (intent.document.styles as any)[id].lineHeightPt;
+            const source = intent.document.styles[id];
+            if (!source) continue; // Inline styles do not define paragraph spacing.
+            const sourcePt = source.lineHeightPt;
             if (style.line.twips / 20 !== sourcePt)
                 adaptations.push({ kind: 'minimum-line-quantization', path: 'document.styles.' + id + '.lineHeightPt', sourcePt, twips: style.line.twips, errorPt: style.line.twips / 20 - sourcePt });
         }
@@ -244,6 +247,8 @@ export async function writeDocx(intent: ExportIntent, sink: DocxSink, options: W
                 adaptations.push({ kind: 'native-visible-header-space', sectionId: s.sectionId, shape: s.header.shape, nativeTopTwips: s.nativeMarginTwips.top, gapTwips: s.header.gapTwips, capacityByPageType: s.capacityByPageType, estimated: true, wordVerified: false });
             else if (s.header.fallbackReason)
                 adaptations.push({ kind: 'maximum-header-space-fallback', sectionId: s.sectionId, reason: s.header.fallbackReason, nativeTopTwips: s.nativeMarginTwips.top });
+            if (s.footer.spacePolicy === 'native-visible-footer')
+                adaptations.push({ kind: 'native-visible-footer-space', sectionId: s.sectionId, nativeBottomTwips: s.nativeMarginTwips.bottom, capacityByPageType: s.capacityByPageType, estimated: true, wordVerified: false });
         }
         const receipt: DocxReceipt = freeze({ mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', sha256: hash(bytes), bytes: bytes.length, sourceDigest: intent.sourceDigest, profileId: intent.profileId, fieldRefresh: 'required', wordVerified: false, resources: intent.resourceIdentities, autoFormats: intent.document.formatInstances ?? [], sections: receiptFacts.receipts, bookmarks: receiptFacts.anchors, numbering: { leadingExcludedSections: receiptFacts.leadingExcluded, fieldDigitEnvelope: fieldDigitBudget(intent) }, adaptations, buffered: true });
         cancelled(options);

@@ -1,3 +1,6 @@
+#[cfg(target_arch = "wasm32")]
+mod wasm_runtime;
+
 use wasm_bindgen::prelude::wasm_bindgen;
 
 pub const FLOWDOC_TEXT_ENGINE_WASM_BOUNDARY_VERSION: &str =

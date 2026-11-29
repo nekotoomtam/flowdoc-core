@@ -1,0 +1,7 @@
+import {Paragraph,LineRuleType} from 'docx';
+import {fail} from './types.js';
+import {toPoints,toTwips} from './units.js';
+import {resolveLineStroke,strokeEnvelope} from '../composition/strokeStyle.js';
+import {nativeStroke} from './borders.js';
+export function nativeRule(node: any, width: number) { const p = node.props, w = p.width ? toPoints(p.width) : width, sourceThickness = p.thickness ? toPoints(p.thickness) : 0.5, t=Math.round(sourceThickness*8)/8, before = p.spaceBefore ? toTwips(p.spaceBefore) : 0, after = p.spaceAfter ? toTwips(p.spaceAfter) : 0; if (w <= 0 || w > width || sourceThickness <= 0 || t < .25 || t > 12)
+    fail('DOCX_GEOMETRY_UNREPRESENTABLE', 'nodes.' + node.id, 'Rule geometry cannot be represented'); const dx = p.align === 'right' ? width - w : p.align === 'center' ? (width - w) / 2 : 0,stroke={...resolveLineStroke(node),widthPt:t},envelope=strokeEnvelope(stroke); return { paragraph: new Paragraph({ run: { size: 2, sizeComplexScript: 2, bold: false, italics: false }, indent: { left: Math.round(dx * 20), right: Math.round((width - w - dx) * 20) }, spacing: { before, after:after+(stroke.style==='none'?Math.round(envelope*20):0), line: 20, lineRule: LineRuleType.EXACT }, border: { bottom: { ...nativeStroke(stroke), space: 0 } } }), heightPt: 1 + envelope + (before + after) / 20,quantization:{nodeId:node.id,sourceThicknessPt:sourceThickness,nativeThicknessPt:t,deltaPt:t-sourceThickness} }; }

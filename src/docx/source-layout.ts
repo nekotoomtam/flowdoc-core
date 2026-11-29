@@ -1,3 +1,4 @@
+import {paperSizePt} from '../composition/paperSize.js';
 import {sourceWordBoundaries} from './source-word-boundaries.js';
 import {legacyTableStrokeGeometry} from '../composition/strokeStyle.js';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
@@ -58,6 +59,7 @@ export async function prepareSourceLayout(intent:ExportIntent,resources:Pick<Exp
   const fontMetrics=new Map<string,SourceFontMetrics>();
   for(const block of intent.textBlocks){
    cancel();const node=nodes[block.nodeId],retain=(reason:string)=>c.fallbacks.push({nodeId:block.nodeId,reason});
+   if(block.spans.some(span=>span.inlineStyleId)){retain('mixed-inline-style');continue;}
    if(d.sections?.some(s=>s.endingArea&&s.endingArea.areaId===d.sourceMap[block.nodeId]?.areaId&&s.sectionId===d.sourceMap[block.nodeId]?.sectionId)){retain('native-ending-area');continue;}
    if(block.scope!=='nodes'||node?.type!=='text-block'||node.props.heightMode==='fixed'||node.props.toc||node.props.anchorId||node.props.textAlign&&node.props.textAlign!=='left'||block.spans.some(s=>s.type!=='text')){retain('protected-or-nonplain-native-content');continue;}
    if(!block.text.trim()||!/^[\u0020-\u007e\u0e00-\u0e7f\p{Script=Latin}\u0300-\u036f]+$/u.test(block.text)){retain('outside-source-word-script-or-authored-line-profile');continue;}
@@ -81,7 +83,7 @@ export async function prepareSourceLayout(intent:ExportIntent,resources:Pick<Exp
    const section=d.sections?.find(s=>s.rootIds.includes(owner));
    if(d.sections?.length&&!section){retain('native-nested-or-unresolved-section-width');continue;}
    const page=section?.page??d.book.page;
-   width??=(page.orientation==='landscape'?297:210)*72/25.4-toPoints(page.margin.left)-toPoints(page.margin.right);
+   width??=paperSizePt(page)[0]-toPoints(page.margin.left)-toPoints(page.margin.right);
    const style=d.styles[node.props.textStyleId]!,effective=intent.styles[block.styleId]!;
    let font=fontMetrics.get(effective.font.id);if(!font){font=new SourceFontMetrics(intentResourceBytes(intent,'font',effective.font.id));fontMetrics.set(effective.font.id,font);}
    remaining-=block.text.length;let blockUnits=0,blockRequests=0;

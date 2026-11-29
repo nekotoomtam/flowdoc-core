@@ -1,5 +1,3 @@
-import {execFile} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
 import type {TextRuntime} from '../layout/textFlow.js';
 import type {FontResource} from './exportResources.js';
 
@@ -15,22 +13,6 @@ export async function closePrefixOwner(runtime:TextRuntime){invalidatePrefixOwne
 export function withPrefixBudget(owner:TextRuntime,wrapper:TextRuntime,charge:(work:number)=>boolean):TextRuntime{
  const v=owners.get(owner);if(v)owners.set(wrapper,{owner:v.owner,charge});return wrapper;
 }
-function compile(executable:string,font:FontResource,alphabet:string,signal:AbortSignal|undefined):Promise<unknown>{
- return new Promise((resolve,reject)=>{
-  let exited:Promise<void>;
-  const child=execFile(executable,['-I',fileURLToPath(new URL('../../runtime/python/prefixFit.py',import.meta.url))],{timeout:15000,maxBuffer:65536,windowsHide:true,killSignal:'SIGKILL'},(error,stdout)=>{
-   // Abort can invoke execFile's callback before the OS child has closed.
-   // Runtime.close must not resolve while the compiler still owns a font file.
-   void exited.then(()=>{if(error){reject(error);return;}try{resolve(JSON.parse(stdout));}catch(e){reject(e);}});
-  });
-  const abort=()=>{child.kill('SIGKILL');};
-  exited=new Promise(done=>child.once('close',()=>{signal?.removeEventListener('abort',abort);done();}));
-  // execFile's killSignal governs its timeout, not spawn's AbortSignal path.
-  signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-  child.stdin?.on('error',()=>{});
-  child.stdin?.end(JSON.stringify({fontPath:font.path,sha256:font.sha256,alphabet}));
- });
-}
 /** Only called for the DOCX owner's already snapshotted font files. */
 export async function configurePrefixFit(runtime:TextRuntime,pythonExecutable:string,alphabet:string){
  const entry=owners.get(runtime);if(!entry)return;const o=entry.owner;o.check();
@@ -39,7 +21,7 @@ export async function configurePrefixFit(runtime:TextRuntime,pythonExecutable:st
  if(!pythonExecutable||alphabet.length<1||alphabet.length>95||!/^[\x20-\x7e]+$/.test(alphabet)||o.fonts.length>8)return;
  o.compiling=(async()=>{for(const font of o.fonts){
   o.check();let c:any;
-  try{c=await compile(pythonExecutable,font,alphabet,o.controller.signal);}catch{o.check();if(o.invalid)return;continue;}
+  try{c=await (await import('./compilePrefixCertificate.js')).compile(pythonExecutable,font,alphabet,o.controller.signal);}catch{o.check();if(o.invalid)return;continue;}
   o.check();
   if(o.invalid||!c||c.ready!==true||c.fontSha256!==font.sha256||c.alphabet!==alphabet||c.kind!=='r0-ascii-closure-glyf-gpos-bound-v1')continue;
   const metrics=[c.unitsPerEm,c.maxAdvanceUnits,c.minAdvanceUnits,c.maxAbsXPlacementUnits,c.minInkLeftUnits,c.maxInkRightUnits,c.work];

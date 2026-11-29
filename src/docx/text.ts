@@ -1,5 +1,5 @@
 import { required } from './types.js';
-import { Paragraph, TextRun, OnOffElement, XmlComponent,XmlAttributeComponent,LineRuleType, ExternalHyperlink, InternalHyperlink, type ParagraphChild, type IRunOptions, type IRunStylePropertiesOptions } from 'docx';
+import { BorderStyle, Paragraph, TextRun, OnOffElement, XmlComponent,XmlAttributeComponent,LineRuleType, ExternalHyperlink, InternalHyperlink, type ParagraphChild, type IRunOptions, type IRunStylePropertiesOptions } from 'docx';
 import type { ExportIntent, EffectiveStyle, Result } from './types.js';
 import { capture, fail } from './types.js';
 import { requireGenuineIntent } from './profile.js';
@@ -11,7 +11,7 @@ import {sourceParagraph} from './source-layout-xml.js';
 // Undefined CS emphasis lets docx copy ordinary true AND false, overriding inheritance.
 export function nativeRunStyle(style: EffectiveStyle, language?: string): IRunStylePropertiesOptions {
     const family = style.font.nativeFamily ?? style.font.family;
-    return { font: { ascii: family, hAnsi: family, cs: family, eastAsia: family }, size: style.sizeHalfPoints, sizeComplexScript: style.sizeHalfPoints, bold: style.font.nativeFamily ? false : style.bold, italics: style.italic, snapToGrid: false, ...(language ? { language: { value: language, bidirectional: language } } : {}) };
+    return { ...(style.color?{color:style.color}:{}), ...(style.underline?{underline:{}}:{}), font: { ascii: family, hAnsi: family, cs: family, eastAsia: family }, size: style.sizeHalfPoints, sizeComplexScript: style.sizeHalfPoints, bold: style.font.nativeFamily ? false : style.bold, italics: style.italic, snapToGrid: false, ...(language ? { language: { value: language, bidirectional: language } } : {}) };
 }
 class PositionAttributes extends XmlAttributeComponent<{val:number}>{protected readonly xmlKeys={val:'w:val'};}
 class NativePosition extends XmlComponent{constructor(val:number){super('w:position');this.root.push(new PositionAttributes({val}));}}
@@ -62,7 +62,7 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
         const style = required(intent.styles[block.styleId], 'styles'), run = nativeRunStyle(style, block.language), children: ParagraphChild[] = [];
         const baseline=baselineDecision(intent,scope,nodeId),exact=baseline?.policy==='font-metric-exact';
         const thaiEnds=thaiWordBoundaries(intent,scope,nodeId);
-        function runs(a: number, b: number) {
+        function runs(a: number, b: number, run: IRunStylePropertiesOptions) {
             const out: TextRun[] = [], plain: string[] = [];
             // This call owns one authored span with constant run style/language
             // and baseline. Latin/Common with no explicit tracking therefore
@@ -120,7 +120,8 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
                 const a = Math.max(start, span.range[0]), b = Math.min(end, span.range[1]);
                 if (a >= b)
                     continue;
-                const content = runs(a, b);
+                const spanRun = span.inlineStyleId ? nativeRunStyle(required(intent.styles[span.inlineStyleId], 'styles'), block.language) : run;
+                const content = runs(a, b, {...spanRun, ...(span.color ? {color:span.color} : {}), ...(span.underline ? {underline:{}} : {})});
                 if (span.type === 'reference' && nav) {
                     const target = nav.anchors.get(span.target!);
                     if (!target)
@@ -143,7 +144,9 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
         if (twips < 1)
             fail('DOCX_GEOMETRY_UNREPRESENTABLE', path, 'Native paragraph line budget quantizes to zero', nodeId);
         const ordinary = options.ordinaryBodyOrCell === true && scope === 'nodes' && !fixed && !fields && !source.props.toc && start === 0 && end === block.text.length && !options.keepNext && !options.keepLines;
-        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
+        const stroke = {style: BorderStyle.SINGLE, size: 4, color: '000000', space: 1};
+        const outline = source.props.outline ? {indent: {left: 40, right: 40}, border: {top: stroke, right: stroke, bottom: stroke, left: stroke}} : {};
+        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...outline, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
         return { paragraph, receipt: { nodeId, logicalText: block.text.slice(start, end), font: style.font, line: { rule: fixed||exact ? 'exact' : 'atLeast', twips }, visualVerified: false } };
     });
 }

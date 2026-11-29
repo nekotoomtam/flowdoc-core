@@ -1,3 +1,4 @@
+import {paperSizePt} from '../composition/paperSize.js';
 import { required } from './types.js';
 import type { ExportIntent, Result } from './types.js';
 import { capture, fail, freeze } from './types.js';
@@ -5,6 +6,7 @@ import { requireGenuineIntent, intentResourceBytes } from './profile.js';
 import { toPoints,toTwips } from './units.js';
 import { ownsPoint } from './text-intent.js';
 import {measuredReadingExtent,hasReadingMeasurements} from './reading-measurements.js';
+import {bandTableEnvelope} from './bandTableEnvelope.js';
 import {textEnvelope} from './font-envelope.js';
 export interface Fragment {
     nodeId: string;
@@ -76,10 +78,10 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
             return lines.length * Math.max(style.line.twips / 20, metric.height * size);
         }
         function section(id: string) { const sid = (intent.document.sourceMap as any)[id].sectionId; return (intent.document.sections as any[]).find(s => s.sectionId === sid); }
-        function height(id: string) { const pg = section(id).page; return (pg.orientation === 'portrait' ? 297 : 210) * 72 / 25.4 - toPoints(pg.margin.top) - toPoints(pg.margin.bottom); }
+        function height(id: string) { const pg = section(id).page; return paperSizePt(pg)[1] - toPoints(pg.margin.top) - toPoints(pg.margin.bottom); }
         function budget(id: string) {
             if(!hasReadingMeasurements(intent))return Math.min(120,height(id)/3);
-            const s=section(id),index=intent.document.sections!.indexOf(s),pg=s.page,pw=(pg.orientation==='portrait'?210:297)*72/25.4;
+            const s=section(id),index=intent.document.sections!.indexOf(s),pg=s.page,pw=paperSizePt(pg)[0];
             const reservation=(kind:'header'|'footer')=>{
                 const b=s[kind]??(intent.document as any)[kind],edge=kind==='header'?'top':'bottom',margin=toPoints(pg.margin[edge]);
                 if(!b||s.role!=='body'||s.sourceKind==='blank'||s[kind+'Mode']==='none')return margin;
@@ -88,16 +90,17 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
                     if(n.type==='text-block')sum+=n.props.heightMode==='fixed'?toPoints(n.props.height):textEnvelope(intent,id,scope,width);
                     else if(n.type==='image')sum+=toPoints(n.props.height)+1;
                     else if(n.type==='line')sum+=1+Math.round((n.props.thickness?toPoints(n.props.thickness):.5)*8)/8+((n.props.spaceBefore?toTwips(n.props.spaceBefore):0)+(n.props.spaceAfter?toTwips(n.props.spaceAfter):0))/20;
+                    else if(n.type==='table')sum+=bandTableEnvelope(intent,scope,id).height+1;
                     else if(n.type==='columns'){const gap=n.props.gap?toPoints(n.props.gap):0,total=n.columns.reduce((v:number,c:any)=>v+c.weight,0);sum+=Math.max(1,...n.columns.map((c:any)=>stack(c.childIds,(width-gap*(n.columns.length-1))*c.weight/total)));}
                     else return Infinity;
                 }if(ids.length&&b.nodes[ids.at(-1)!].type==='columns')sum+=1;return sum;};
                 const extent=stack(b.rootIds,pw-left-right)+(left!==toPoints(pg.margin.left)||right!==toPoints(pg.margin.right)?1:0);
                 return Math.max(margin,(b.placement?toPoints(b.placement.offset):margin)+extent+(b.gap?toPoints(b.gap):0));
             };
-            return Math.max(0,(pg.orientation==='portrait'?297:210)*72/25.4-reservation('header')-reservation('footer'));
+            return Math.max(0,paperSizePt(pg)[1]-reservation('header')-reservation('footer'));
         }
         const widths = new Map<string, number>();
-        for (const t of intent.tables) {
+        for (const t of intent.tables.filter(t=>t.scope==='nodes')) {
             const n = nodes[t.nodeId];
             for (const rid of n.rowIds)
                 nodes[rid].cellIds.forEach((cid: string, index: number) => { const c = nodes[cid], col = c.props.columnIndex ?? index, span = c.props.colSpan ?? 1, pad = t.cells.find(c => c.nodeId === cid)!.paddingTwips; widths.set(cid, (t.columnTwips.slice(col, col + span).reduce((a, b) => a + b, 0) - pad.left - pad.right) / 20); });
@@ -114,7 +117,7 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
             height = Math.max(height, extent);
         } return height; }
         for (const s of intent.document.sections as any[]) {
-            const pg = s.page, width = (pg.orientation === 'portrait' ? 210 : 297) * 72 / 25.4 - toPoints(pg.margin.left) - toPoints(pg.margin.right);
+            const pg = s.page, width = paperSizePt(pg)[0] - toPoints(pg.margin.left) - toPoints(pg.margin.right);
             for (let i = 0; i < s.rootIds.length; i++) {
                 const id = s.rootIds[i], n = nodes[id];
                 if (n.type !== 'text-block' || !n.props.toc)
@@ -138,7 +141,7 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
                 }
             }
         }
-        for (const t of intent.tables) {
+        for (const t of intent.tables.filter(t=>t.scope==='nodes')) {
             const n = nodes[t.nodeId], used = new Set<string>();
             plan.keptRows[t.nodeId] = [];
             for (const g of n.rowGroups ?? []) {

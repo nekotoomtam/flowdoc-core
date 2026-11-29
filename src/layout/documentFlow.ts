@@ -1,9 +1,14 @@
+import {ruleBorder} from './line.js';
+import {paperSizePt} from '../composition/paperSize.js';
+import {columnRuleTable} from '../composition/columnRules.js';
 import type { Issue } from '../result.js';
 import {FormatStop,formatCursor,formatWarning,instanceForNode} from './formatLayout.js';
 import type {FormatInstance} from '../composition/resolvedDocument.js';
+import {hasBandTables} from '../template/pageBands.js';
 import { measureRule } from './line.js';
 import type { PageFieldSlot } from '../pdf/drawContract.js';
 import { assignSystemPageNumbers } from './systemPageCounting.js';
+import { continuationBand } from '../template/pageBands.js';
 import { measurePageBand, selectPageBands, type MeasuredBand } from './pageBands.js';
 import type { BandMode } from '../template/types.js';
 import { measureFixedTextBlock } from './fixedTextBlock.js';
@@ -17,11 +22,12 @@ import type { ResolvedDocument, ResolvedBand, Table } from '../composition/resol
 import type { DrawDocument, DrawPage, DrawImage } from '../pdf/drawContract.js';
 import { LayoutError } from './textFlow.js';
 import type { TextRuntime } from './textFlow.js';
+import { measureStyledCell } from './measureStyledCell.js';
 import { measureText } from './measureText.js';
 import type { MeasuredLine } from './measureText.js';
 import type { PdfImageMetadata } from '../pdf/streamResources.js';
 const epsilon = 1e-6;
-export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
+export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
     const warnings: Issue[] = [];
     const omittedNodeIds=new Set<string>();
     let fixed:{instance:FormatInstance;start:number;end:number}|undefined;
@@ -33,12 +39,13 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         headerMode?: BandMode;
         footerMode?: BandMode;
     } = {}, bands: Partial<Record<'header' | 'footer', MeasuredBand>> = {};
+    let continuationBands: typeof bands = {};
+    let bodySideBorders=false;
+    let columnRules:{table:Table;xs:number[]}|undefined;
     let activeBands: Partial<Record<'header' | 'footer', ResolvedBand>> = {};
     const bandCache = new Map<string, MeasuredBand>();
     const setPage = (page: ResolvedDocument['book']['page']) => {
-        const [w, h] = page.orientation === 'portrait' ? [210, 297] : [297, 210];
-        widthPt = w! * 72 / 25.4;
-        heightPt = h! * 72 / 25.4;
+        [widthPt,heightPt]=paperSizePt(page);
         left = toPt(page.margin.left);
         top = toPt(page.margin.top);
         bottom = heightPt - toPt(page.margin.bottom);
@@ -71,7 +78,9 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
     };
     const bandRegion = (kind: 'header' | 'footer') => { const p = activeBands[kind]?.placement; return p ? { left: toPt(p.left), width: widthPt - toPt(p.left) - toPt(p.right), edge: kind === 'header' ? toPt(p.offset) : heightPt - toPt(p.offset) } : { left, width: available, edge: kind === 'header' ? innerTop : innerBottom }; };
     const geometry = (index: number) => {
-        const shown = selectPageBands(modes, pageRole, index), h = shown.header ? bands.header : undefined, f = shown.footer ? bands.footer : undefined;
+        const shown = selectPageBands(modes, pageRole, index);
+        const h = shown.header ? (index === 0 ? bands.header : continuationBands.header) : undefined;
+        const f = shown.footer ? (index === 0 ? bands.footer : continuationBands.footer) : undefined;
         const hy = bandRegion('header').edge, fy = bandRegion('footer').edge - (f?.heightPt ?? 0);
         for (const [kind, m, at] of [['header', h, hy], ['footer', f, fy]] as const)
             if (m && (at < 0 || at + m.heightPt > heightPt + epsilon))
@@ -83,7 +92,9 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         const probeBottom=runtime.spacingProbe?.bodyBottomPt?.(sectionId);
         if(probeBottom!==undefined&&(!Number.isFinite(probeBottom)||probeBottom<=nt||probeBottom>heightPt))throw new LayoutError(activeNode,'Invalid spacing probe body bottom');
         const nb = Math.min(f ? Math.min(innerBottom, fy - fg) : innerBottom,probeBottom??heightPt);
-        if (Math.max((h ? h.heightPt + hg : 0) + (f ? f.heightPt + fg : 0), nt - innerTop + innerBottom - nb) > (innerBottom - innerTop) * .4 + epsilon)
+        const withTables=!!(h&&hasBandTables(activeBands.header)||f&&hasBandTables(activeBands.footer));
+        if(nb<=nt+epsilon)throw new LayoutError(activeNode,'Page bands leave no body space',sectionId);
+        if (!withTables&&Math.max((h ? h.heightPt + hg : 0) + (f ? f.heightPt + fg : 0), nt - innerTop + innerBottom - nb) > (innerBottom - innerTop) * .4 + epsilon)
             throw new LayoutError((h ? activeBands.header : activeBands.footer)?.rootIds[0] ?? activeNode, 'Page bands exceed 40 percent of inner page height', sectionId, (h ? 'header' : 'footer') + '.sizing');
         return { top: nt, bottom: nb, h, f, hy, fy };
     };
@@ -93,15 +104,34 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         if(fixed)throw new FormatStop('height-limit',[pending(activeNode,'node',{nodeType:d.nodes[activeNode]?.type??'table'})]);
         if (cover && sectionPageIndex > 0)
             throw new LayoutError(activeNode, 'Cover exceeds one page');
+        if(current)bounds?.onPageClosed?.({pages,pageTexts,pageFieldSlots,contentsSlots});
         const g = geometry(sectionPageIndex);
         top = g.top;
         bottom = g.bottom;
         current = { ...({ pageRole }), widthPt, heightPt, backgroundColor: 'FFFFFF', commands: [], ...(sectionId === undefined ? {} : { sectionId, sectionPageIndex: sectionPageIndex++ }) };
         pages.push(current);
         y = top;
+        if(bodySideBorders&&sectionId){
+            const y1Pt=g.h?g.hy+g.h.heightPt:g.top;
+            const y2Pt=g.f?g.fy:g.bottom;
+            if(y2Pt>y1Pt)current.borders=[left,left+available].map(x=>({
+                nodeId:sectionId!,x1Pt:x,x2Pt:x,y1Pt,y2Pt,widthPt:.5,color:'000000',
+            }));
+        }
+        if(columnRules){
+            const {table,xs}=columnRules,stroke=resolveTableStroke(table,'insideVertical');
+            current.borders??=[];
+            for(const x of xs)current.borders.push({
+                nodeId:table.id,x1Pt:x,x2Pt:x,y1Pt:g.top,y2Pt:g.bottom,...strokePaintProps(stroke),
+            });
+        }
         for (const [kind, m, at] of [['header', g.h, g.hy], ['footer', g.f, g.fy]] as const) {
             if (!m)
                 continue;
+            if(m.fills.length){
+                current.fills??=[];
+                for(const f of m.fills)current.fills.push({...f,xPt:bandRegion(kind).left+f.xPt,yPt:at+f.yPt});
+            }
             if (m.borders.length) {
                 current.borders ??= [];
                 for (const b of m.borders)
@@ -125,10 +155,12 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
     const ensureHeight = (height: number, id: string, cursor= pending(id,'node',{nodeType:d.nodes[id]?.type??'text-block'})) => { if(fixed&&y+height>limit()+epsilon)throw new FormatStop(cursor.kind==='image'?'image-does-not-fit':'height-limit',[cursor]); if (y + height > bottom + epsilon)
         nextPage(); if (height > bottom - top + epsilon)
         throw new LayoutError(id, 'Item exceeds page content height'); };
-    const emitLine = (line: MeasuredLine, x: number, at: number) => { if (line.run)
-        current.commands.push({ ...line.run, id: `run-${serial++}`, bounds: { ...line.run.bounds, xPt: x + line.run.bounds.xPt, yPt: at } }); };
+    const emitLine = (line: MeasuredLine, x: number, at: number) => { for(const run of line.runs??(line.run?[line.run]:[]))
+        current.commands.push({ ...run, id: `run-${serial++}`, bounds: { ...run.bounds, xPt: x + run.bounds.xPt, yPt: at } }); };
     const measureBlock = async (id: string, width: number) => { const n = d.nodes[id]; if (n?.type !== 'text-block')
-        throw new LayoutError(id, 'Expected a TextBlock'); return measureText(n, d.styles[n.props.textStyleId]!, width, runtime); };
+        throw new LayoutError(id, 'Expected a TextBlock'); return n.children.some(child => child.type === 'text' && (child.textStyleId || child.styleOverride))
+            ? measureStyledCell(n, d.styles, width, runtime)
+            : measureText(n, d.styles[n.props.textStyleId]!, width, runtime); };
     const table = async (t: Table) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
@@ -137,6 +169,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 emitItem(item, x, at, width) {
                     if (item.kind === 'text-line') {
                         emitLine(item.line, x, at);
+                        return;
+                    }
+                    if(item.kind==='rule'){
+                        const border=ruleBorder(item.nodeId,item.rule,x,at);
+                        if(border)(current.borders??=[]).push(border);
                         return;
                     }
                     const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : undefined;
@@ -172,7 +209,15 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         innerBottom = bottom;
         modes = section as typeof modes;
         bands = {};
+        continuationBands = {};
         activeBands = section;
+        bodySideBorders=section.bodySideBorders===true;
+        const ruleTable=columnRuleTable(section,d);
+        columnRules=undefined;
+        if(ruleTable){
+            let x=left;
+            columnRules={table:ruleTable,xs:ruleTable.columns.slice(0,-1).map(({width})=>(x+=toPt(width)))};
+        }
         if (pageRole === 'body')
             for (const k of ['header', 'footer'] as const) {
                 const b = activeBands[k];
@@ -181,11 +226,13 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 const region = bandRegion(k);
                 if (region.width <= 0)
                     throw new LayoutError(b.rootIds[0] ?? 'page-band', 'Page band has no available width', sectionId, k + '.placement');
-                const key = (sectionId + ':') + k + ':' + region.width;
-                let m = bandCache.get(key);
-                if (!m) {
+                const measure = async (band: ResolvedBand, variant: string) => {
+                    const key = `${sectionId}:${k}:${region.width}:${variant}`;
+                    const cached = bandCache.get(key);
+                    if (cached) return cached;
+                    let m: MeasuredBand;
                     try {
-                        m = await measurePageBand(b, d.styles, region.width, runtime, images);
+                        m = await measurePageBand(band, d.styles, region.width, runtime, images, heightPt);
                     }
                     catch (e) {
                         if (e instanceof LayoutError)
@@ -193,8 +240,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                         throw e;
                     }
                     bandCache.set(key, m);
-                }
-                bands[k] = m;
+                    return m;
+                };
+                const continuation = continuationBand(b);
+                if (modes[`${k}Mode`] !== 'continuation') bands[k] = await measure(b, 'first');
+                if (modes[`${k}Mode`] !== 'first') continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, 'continuation');
             }
         nextPage();
         let pendingBreak = false;
@@ -259,7 +309,9 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 let lineIndex=0;
                 for (const line of await measureBlock(id, available)) {
                     ensureHeight(line.heightPt, id,pending(id,'text',{lineIndex, ...(line.run?.sourceStart===undefined?{}:{sourceOffset:line.run.sourceStart})}));
-                    emitLine(line, left, y);
+                    const remaining = available - (line.occupiedWidthPt ?? 0);
+                    const offset = n.props.textAlign === 'center' ? remaining / 2 : n.props.textAlign === 'right' ? remaining : 0;
+                    emitLine(line, left + offset, y);
                     y += line.heightPt;
                     lineIndex++;
                 }

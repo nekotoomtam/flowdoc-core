@@ -49,6 +49,8 @@ export interface FontIdentity {
     embedding: 'full';
 }
 export interface EffectiveStyle {
+    color?:string;
+    underline?:boolean;
     font: FontIdentity;
     sizeHalfPoints: number;
     bold: boolean;
@@ -66,6 +68,9 @@ export interface NormalizedText {
     text: string;
     sourceToNormalized: readonly number[];
     spans: readonly {
+        inlineStyleId?: string;
+        color?: string;
+        underline?: boolean;
         id: string;
         type: string;
         range: readonly [

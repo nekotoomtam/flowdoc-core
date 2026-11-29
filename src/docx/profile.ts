@@ -1,3 +1,5 @@
+import {resolveInlineStyle} from '../composition/resolveInlineStyle.js';
+import {isPaperSize,paperSizePt} from '../composition/paperSize.js';
 import { required } from './types.js';
 import {lineStrokeErrors,tableStrokeErrors} from '../composition/strokeStyle.js';
 import {validEndingArea} from '../composition/endingArea.js';
@@ -57,8 +59,8 @@ function jsonSnapshot(input: unknown, max: number): any {
 }
 function validateProfile(p: DocxProfile) { keys(p, ['id', 'stage', 'limits'], 'profile'); requireValue(p.id === defaultProfile.id && p.stage === 'intent-only', 'profile', 'Only the U1 intent-only profile is enabled'); keys(p.limits, ['maxNodes', 'maxResourceBytes', 'maxImagePixels'], 'profile.limits'); for (const k of Object.keys(defaultProfile.limits) as (keyof DocxProfile['limits'])[])
     requireValue(Number.isSafeInteger(p.limits[k]) && p.limits[k] > 0 && p.limits[k] <= defaultProfile.limits[k], 'profile.limits.' + k, 'Invalid U1 budget'); }
-function page(p: any, path: string) { keys(p, ['size', 'orientation', 'margin'], path); requireValue(p.size === 'A4' && ['portrait', 'landscape'].includes(p.orientation), path, 'Unsupported page geometry'); keys(p.margin, ['top', 'right', 'bottom', 'left'], path + '.margin'); for (const side of ['top', 'right', 'bottom', 'left'] as const)
-    toTwips(p.margin[side], path + '.margin.' + side); const width = (p.orientation === 'portrait' ? 210 : 297) * 72 / 25.4, height = (p.orientation === 'portrait' ? 297 : 210) * 72 / 25.4; requireValue(toPoints(p.margin.left) + toPoints(p.margin.right) < width && toPoints(p.margin.top) + toPoints(p.margin.bottom) < height, path, 'Margins leave no page body'); return width - toPoints(p.margin.left) - toPoints(p.margin.right); }
+function page(p: any, path: string) { keys(p, ['size', 'orientation', 'margin'], path); requireValue(isPaperSize(p.size) && ['portrait', 'landscape'].includes(p.orientation), path, 'Unsupported page geometry'); keys(p.margin, ['top', 'right', 'bottom', 'left'], path + '.margin'); for (const side of ['top', 'right', 'bottom', 'left'] as const)
+    toTwips(p.margin[side], path + '.margin.' + side); const [width,height]=paperSizePt(p); requireValue(toPoints(p.margin.left) + toPoints(p.margin.right) < width && toPoints(p.margin.top) + toPoints(p.margin.bottom) < height, path, 'Margins leave no page body'); return width - toPoints(p.margin.left) - toPoints(p.margin.right); }
 function validUrl(v: any) { if (typeof v !== 'string' || !/^https?:\/\//i.test(v) || /[\s\x00-\x1f\x7f\\]/u.test(v))
     return false; try {
     const u = new URL(v);
@@ -73,7 +75,7 @@ function deriveStyles(d: any, r: PrivateResources) {
     const styles: Record<string, EffectiveStyle> = Object.create(null);
     for (const [id, value] of Object.entries(d.styles)) {
         const s: any = value, p = 'styles.' + id;
-        keys(s, d.schemaVersion === 1 ? ['fontFamilyKey', 'fontWeight', 'fontStyle', 'fontSize', 'lineHeightPt'] : ['font', 'fontSize', 'lineHeightPt'], p);
+        keys(s, d.schemaVersion === 1 ? ['fontFamilyKey', 'fontWeight', 'fontStyle', 'fontSize', 'lineHeightPt', 'color', 'underline'] : ['font', 'fontSize', 'lineHeightPt', 'color', 'underline'], p);
         requireValue(Number.isFinite(s.lineHeightPt) && s.lineHeightPt > 0, p + '.lineHeightPt', 'Expected positive minimum line height');
         keys(s.fontSize, ['unit', 'value'], p + '.fontSize');
         requireValue(s.fontSize.unit === 'pt' && Number.isFinite(s.fontSize.value) && s.fontSize.value > 0, p + '.fontSize', 'Invalid font size');
@@ -95,7 +97,7 @@ function deriveStyles(d: any, r: PrivateResources) {
         if (matches.length !== 1)
             fail('FONT_FACE_UNAVAILABLE', p + '.font', 'Expected exactly one concrete source face');
         const identity = required(matches[0], p + '.font').identity;
-        styles[id] = { font: identity, sizeHalfPoints: s.fontSize.value * 2, bold: !identity.nativeFamily && (d.schemaVersion === 1 ? s.fontWeight === 'bold' : identity.weight >= 700), italic: identity.style === 'italic', line: { rule: 'atLeast', twips: toTwips({ unit: 'pt', value: s.lineHeightPt }, p + '.lineHeightPt') } };
+        styles[id] = { ...(s.color?{color:s.color}:{}), ...(s.underline?{underline:true}:{}), font: identity, sizeHalfPoints: s.fontSize.value * 2, bold: !identity.nativeFamily && (d.schemaVersion === 1 ? s.fontWeight === 'bold' : identity.weight >= 700), italic: identity.style === 'italic', line: { rule: 'atLeast', twips: toTwips({ unit: 'pt', value: s.lineHeightPt }, p + '.lineHeightPt') } };
     }
     return styles;
 }
@@ -111,6 +113,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
         target: string;
         path: string;
     }[] = [];
+    const inlineStyles = new Map<string,string>();
     let nodeCount = 0;
     requireValue(Array.isArray(d.sections) && d.sections.length > 0, 'sections', 'Explicit authored sections required');
     const rootWidths = new Map<string, number>();
@@ -144,7 +147,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
         keys(nodes, Object.keys(nodes ?? {}), path);
         idList(roots, path + '.rootIds');
         const visited = new Set<string>(), active = new Set<string>(), knownInline = new Set<string>(), cellWidths = new Map<string, number>();
-        function visit(id: string, expected: string[] | undefined, available: number) {
+        function visit(id: string, expected: string[] | undefined, available: number, inCell = false) {
             const at = path + '.' + id, n = nodes[id];
             requireValue(own(nodes, id) && obj(n) && n.id === id && name(n.id), at, 'Missing or inconsistent node identity');
             requireValue(!active.has(id) && !visited.has(id), at, 'Cycle or multiply-owned node');
@@ -158,7 +161,8 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                 keys(n, ['id', 'type', 'role', 'props', 'children'], at);
                 keys(n.role, ['role'], at + '.role');
                 requireValue(n.role.role === 'paragraph', at + '.role', 'Invalid text role');
-                keys(p, ['textStyleId', 'textAlign', 'pageFieldLayout', 'heightMode', 'height', 'verticalAlign', 'sizing', 'anchorId', 'toc'], at + '.props');
+                keys(p, ['textStyleId', 'textAlign', 'pageFieldLayout', 'heightMode', 'height', 'verticalAlign', 'sizing', 'anchorId', 'toc', ...(band && inCell ? ['outline'] : [])], at + '.props');
+                requireValue(p.outline === undefined || typeof p.outline === 'boolean', at + '.props.outline', 'Invalid text outline');
                 requireValue(own(styles, p.textStyleId), at + '.props.textStyleId', 'Missing style');
                 requireValue([undefined, 'left', 'center', 'right'].includes(p.textAlign) && [undefined, 'content', 'fixed'].includes(p.heightMode), at + '.props', 'Invalid text alignment/height mode');
                 if (p.sizing) {
@@ -175,14 +179,14 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     knownInline.add(c.id);
                     const cp = at + '.children.' + c.id;
                     if (c.type === 'text') {
-                        keys(c, ['id', 'type', 'text'], cp);
+                        keys(c, ['id', 'type', 'text', 'textStyleId', 'styleOverride'], cp);
                         requireValue(typeof c.text === 'string' && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(c.text), cp, 'Invalid source text');
                     }
                     else if (c.type === 'line-break')
                         keys(c, ['id', 'type'], cp);
                     else if (c.type === 'system-page-field') {
                         keys(c, ['id', 'type', 'field', 'width'], cp);
-                        requireValue(['current', 'total'].includes(c.field) && toPoints(c.width) > 0, cp, 'Invalid system field');
+                        requireValue(['current', 'total', 'sectionTotal'].includes(c.field) && toPoints(c.width) > 0, cp, 'Invalid system field');
                     }
                     else if (['url', 'link', 'reference'].includes(c.type)) {
                         keys(c, c.type === 'url' ? ['id', 'type', 'value'] : c.type === 'link' ? ['id', 'type', 'text', 'url'] : ['id', 'type', 'text', 'target'], cp);
@@ -208,10 +212,29 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     keys(p.toc, ['level'], at + '.props.toc');
                     requireValue(Number.isInteger(p.toc.level) && p.toc.level >= 1 && p.toc.level <= 3 && !band, at + '.props.toc', 'Invalid heading level');
                 }
-                const t = normalizeBlock(n, at, path, r.language), font = r.fonts.find(f => f.identity.id === required(styles[p.textStyleId], 'styles').font.id)!;
-                for (const ch of t.text)
-                    if (ch !== '\n' && !/\p{Default_Ignorable_Code_Point}/u.test(ch) && !font.glyph(ch.codePointAt(0)!))
-                        fail('FONT_GLYPH_MISSING', at + '.children', 'Concrete source face has no glyph for U+' + ch.codePointAt(0)!.toString(16), id);
+                const t = normalizeBlock(n, at, path, r.language);
+                for (const [index, span] of t.spans.entries()) {
+                    const child = n.children[index];
+                    let styleId = child.textStyleId ?? p.textStyleId;
+                    if (child.styleOverride) {
+                        const resolved = resolveInlineStyle(d.styles[styleId], child.styleOverride,d.styles);
+                        const key = JSON.stringify(resolved);
+                        let id = inlineStyles.get(key);
+                        if (!id) {
+                            id = '~inline-' + inlineStyles.size;
+                            while (own(styles, id)) id += '~';
+                            Object.assign(styles, deriveStyles({schemaVersion:d.schemaVersion, styles:{[id]:resolved}}, r));
+                            inlineStyles.set(key, id);
+                        }
+                        styleId = id;
+                    }
+                    if (child.textStyleId || child.styleOverride) span.inlineStyleId = styleId;
+                    const fontId = required(styles[styleId], 'styles').font.id;
+                    const font = r.fonts.find(f => f.identity.id === fontId)!;
+                    for (const ch of t.text.slice(...span.range))
+                        if (ch !== '\n' && !/\p{Default_Ignorable_Code_Point}/u.test(ch) && !font.glyph(ch.codePointAt(0)!))
+                            fail('FONT_GLYPH_MISSING', at + '.children', 'Concrete source face has no glyph for U+' + ch.codePointAt(0)!.toString(16), id);
+                }
                 texts.push(t);
             }
             else if (n.type === 'image') {
@@ -247,7 +270,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             }
             else if (n.type === 'table') {
                 keys(n, ['id', 'type', 'props', 'columns', 'rowIds', 'rowGroups'], at);
-                keys(p, ['headerRowCount', 'repeatHeaderRows', 'headerFillColor', 'borderColor', 'borderStyle','borderWidth','borders'], at + '.props');
+                keys(p, ['headerRowCount', 'repeatHeaderRows', 'headerFillColor', 'borderColor', 'borderStyle','borderWidth','borders','extendVerticalBordersToBodyEnd'], at + '.props');
                 requireValue(tableStrokeErrors(p).length===0,at+'.props','Invalid shared table border style');
                 idList(n.rowIds, at + '.rowIds');
                 requireValue(Array.isArray(n.columns) && n.columns.length > 0 && Number.isSafeInteger(p.headerRowCount) && p.headerRowCount >= 0 && p.headerRowCount <= n.rowIds.length && typeof p.repeatHeaderRows === 'boolean', at + '.props', 'Invalid table/header');
@@ -307,7 +330,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(/^[0-9a-fA-F]{6}$/.test(p.fillColor), at + '.props.fillColor', 'Invalid RGB');
                 idList(n.childIds, at + '.childIds');
                 for (const cid of n.childIds)
-                    visit(cid, ['text-block', 'image'], available);
+                    visit(cid, ['text-block', 'image', 'line'], available, true);
             }
             else if (n.type === 'columns' && band) {
                 keys(n, ['id', 'type', 'props', 'columns'], at);
@@ -329,18 +352,19 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             active.delete(id);
         }
         for (const root of roots)
-            visit(root, band ? ['text-block', 'image', 'line', 'columns'] : ['text-block', 'image', 'line', 'table', 'page-break', 'table-of-contents'], !band && path === 'nodes' ? (rootWidths.get(root) ?? width) : width);
+            visit(root, band ? ['text-block', 'image', 'line', 'columns', 'table'] : ['text-block', 'image', 'line', 'table', 'page-break', 'table-of-contents'], !band && path === 'nodes' ? (rootWidths.get(root) ?? width) : width);
         requireValue(visited.size === Object.keys(nodes).length, path, 'Unreachable nodes must not be silently dropped');
         sourceMap(map, nodes, path + '.sourceMap', knownInline);
         for (const id of roots)
             requireValue(own(map, id), path + '.sourceMap.' + id, 'Root provenance missing');
     }
-    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement'], path); requireValue(own(styles, b.baseTextStyleId), path + '.baseTextStyleId', 'Missing band style'); let width = (pg.orientation === 'portrait' ? 210 : 297) * 72 / 25.4 - toPoints(pg.margin.left) - toPoints(pg.margin.right); if (b.placement) {
+    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement', 'firstPageOnly'], path);
+        if (b.firstPageOnly !== undefined) requireValue(Array.isArray(b.firstPageOnly) && new Set(b.firstPageOnly).size === b.firstPageOnly.length && b.firstPageOnly.every((id:unknown) => typeof id === 'string' && Array.isArray(b.rootIds) && b.rootIds.includes(id)), path + '.firstPageOnly', 'Expected unique band root IDs'); requireValue(own(styles, b.baseTextStyleId), path + '.baseTextStyleId', 'Missing band style'); let width = paperSizePt(pg)[0] - toPoints(pg.margin.left) - toPoints(pg.margin.right); if (b.placement) {
         keys(b.placement, ['mode', 'left', 'right', 'offset'], path + '.placement');
         requireValue(b.placement.mode === 'page', path + '.placement', 'Invalid placement mode');
         for (const k of ['left', 'right', 'offset'])
             toTwips(b.placement[k], path + '.placement.' + k);
-        width = (pg.orientation === 'portrait' ? 210 : 297) * 72 / 25.4 - toPoints(b.placement.left) - toPoints(b.placement.right);
+        width = paperSizePt(pg)[0] - toPoints(b.placement.left) - toPoints(b.placement.right);
     } requireValue(width > 0, path, 'Band leaves no width'); if (b.gap)
         toTwips(b.gap, path + '.gap'); if (b.sizing) {
         keys(b.sizing, b.sizing.mode === 'fixed' ? ['mode', 'height'] : ['mode', 'minHeight', 'maxHeight'], path + '.sizing');
@@ -357,7 +381,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
         const roots: string[] = [];
         for (const [i, s] of d.sections.entries()) {
             const p = 'sections.' + i;
-            keys(s, [...(['definitionId','instanceKey','sectionKey']),'endingArea','numbering', 'header', 'footer', 'headerMode', 'footerMode', 'role', 'sourceKind', 'sectionId', 'pageLayoutId', 'page', 'rootIds'], p);
+            keys(s, [...(['definitionId','instanceKey','sectionKey']),'endingArea','bodySideBorders','numbering', 'header', 'footer', 'headerMode', 'footerMode', 'role', 'sourceKind', 'sectionId', 'pageLayoutId', 'page', 'rootIds'], p);
             requireValue(name(s.definitionId)&&name(s.instanceKey)&&name(s.sectionKey)&&s.sectionId==='instance-'+s.instanceKey,p+'.instanceKey','Model20 definition and occurrence identity required');
             requireValue(name(s.pageLayoutId) && !s.pageLayoutId.includes('~') && ['body', 'cover'].includes(s.role) && ['authored', 'blank'].includes(s.sourceKind) && (s.role !== 'cover' || i === 0 && s.sourceKind === 'authored') && (s.sourceKind !== 'blank' || s.rootIds?.length === 0), p, 'Invalid section');
             const bodyWidth = page(s.page, p + '.page');
@@ -366,6 +390,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             for (const root of s.rootIds)
                 rootWidths.set(root, bodyWidth);
             roots.push(...s.rootIds);
+            requireValue(s.bodySideBorders===undefined||typeof s.bodySideBorders==='boolean',p+'.bodySideBorders','Expected a boolean');
             for (const kind of ['header', 'footer']) {
                 requireValue(['all', 'first', 'continuation', 'none'].includes(s[kind + 'Mode']), p + '.' + kind + 'Mode', 'Invalid band mode');
                 if (s[kind])

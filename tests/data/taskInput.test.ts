@@ -42,3 +42,77 @@ it('rejects a complete oversized parent Format record before collecting its nest
 it('enforces a separate image-placement limit before resolution/output',async()=>{
  const t=areaCover();t.areaFormats.panel.inputSchema.fields.rows={type:'array',required:true,items:{type:'object',fields:{photo:{type:'image'}}}};let raw='',collected=0;const r=await api.normalizeTaskInput(valid(t),value({data:{},sections:[{sectionKey:'document',instanceKey:'document',data:{parts:[{format:'panel',data:{rows:[{}, {}, {}]}}]}}]}),{limits:{maxImagePlacements:2},write:async s=>{raw+=s;},images:{collect:async()=>{collected++;},seal:async()=>{},resolve:async()=>available}});expect(r.ok).toBe(false);expect(r.issues[0].code).toBe('LIMIT_EXCEEDED');expect(collected).toBe(2);expect(raw).toBe('');
 });
+
+it('sums decimal Number values per Section in both preparation paths and binds the display separately',async()=>{
+ const t=areaCover();
+ const part=t.sections.find((s:any)=>s.sectionKey==='document');
+ const areaId=part.inputSchema.fields.parts.areaId;
+ part.inputSchema.fields.total={type:'number',formula:{operation:'sum',source:{areaId,formatKey:'panel',arrayField:'rows',valueField:'quantity'}}};
+ t.areaFormats.panel.inputSchema.fields.rows={type:'array',items:{type:'object',fields:{quantity:{type:'number',required:true}}}};
+ const block=Object.values(t.areaFormats.panel.fragment.nodes).find((n:any)=>n.type==='text-block') as any;
+ block.children=[
+  {id:'number',type:'field-ref',scope:'section',key:'total'},
+  {id:'thai',type:'field-ref',scope:'section',key:'total',numberDisplay:'words-th'},
+  {id:'english',type:'field-ref',scope:'section',key:'total',numberDisplay:'words-en'},
+ ];
+ const sections=[['first',[0.1,0.2]],['second',[32.50]],['empty',[]]].map(([instanceKey,nums]:any)=>({
+  sectionKey:'document',instanceKey,data:{parts:[{format:'panel',data:{rows:nums.map((quantity:number)=>({quantity}))}}]},
+ }));
+ const q={data:{},sections};
+ const template=valid(t),prepared=prepareGeneration(template,{docKey:t.docKey,...q});
+ expect(prepared.ok,JSON.stringify(prepared)).toBe(true);
+ if(!prepared.ok)throw Error('preview prepare failed');
+ expect(prepared.value.sections.map(s=>s.data.total)).toEqual([0.3,32.5,0]);
+ const {r,raw}=await run(t,q);
+ expect(r.ok,JSON.stringify(r)).toBe(true);
+ expect(JSON.parse(raw).sections.map((s:any)=>s.data.total)).toEqual([0.3,32.5,0]);
+ const composed=api.composeDocument(template,prepared.value);
+ expect(composed.ok,JSON.stringify(composed)).toBe(true);
+ const task=await api.composeTaskDocument(template,value(JSON.parse(raw)));
+ expect(task.ok,JSON.stringify(task)).toBe(true);
+ expect(task.value).toEqual(composed.value);
+ const printed=Object.values(composed.value.nodes).flatMap((n:any)=>n.children?.map((c:any)=>c.text)??[]);
+ expect(printed).toEqual(expect.arrayContaining(['0.3','ศูนย์จุดสาม','ZERO POINT THREE','สามสิบสองจุดห้า','THIRTY TWO POINT FIVE']));
+ const tampered=JSON.parse(raw);tampered.sections[0].data.total=1;
+ expect((await api.composeTaskDocument(template,value(tampered))).ok).toBe(false);
+ const override=structuredClone(q);override.sections[0].data.total=1;
+ expect((await run(t,override)).r.ok).toBe(false);
+ expect(prepareGeneration(template,{docKey:t.docKey,...override}).ok).toBe(false);
+ part.inputSchema.fields.total.formula.source.valueField='missing';
+ expect(validateTemplate(t).ok).toBe(false);
+});
+
+it('looks up exact names per Section before summing in preview and task input',async()=>{
+ const t=areaCover(),s=t.sections.find((s:any)=>s.sectionKey==='document');
+ const areaId=s.inputSchema.fields.parts.areaId;
+ s.inputSchema.fields.total={type:'number',formula:{operation:'sum',source:{areaId,formatKey:'panel',arrayField:'rows',valueField:'code'},
+  lookup:{arrayField:'prices',keyField:'name',valueField:'amount'}}};
+ s.inputSchema.fields.prices={type:'array',items:{type:'object',fields:{name:{type:'string',required:true},amount:{type:'number',required:true}}}};
+ t.areaFormats.panel.inputSchema.fields.rows={type:'array',items:{type:'object',fields:{code:{type:'string',required:true}}}};
+ const sections=[['first',1.25],['second',3.5]].map(([instanceKey,amount])=>({
+  sectionKey:'document',instanceKey,data:{prices:[{name:'BOX',amount},{name:'box',amount:100}],parts:[{format:'panel',data:{rows:[{code:'BOX'},{code:'BOX'}]}}]},
+ }));
+ const template=valid(t),request={data:{},sections};
+ const prepared=prepareGeneration(template,{docKey:t.docKey,...request});
+ expect(prepared.ok,JSON.stringify(prepared)).toBe(true);
+ if(!prepared.ok)throw Error('prepare failed');
+ expect(prepared.value.sections.map(section=>section.data.total)).toEqual([2.5,7]);
+ const {r,raw}=await run(t,request);
+ expect(r.ok,JSON.stringify(r)).toBe(true);
+ expect(JSON.parse(raw).sections.map((section:any)=>section.data.total)).toEqual([2.5,7]);
+ const document=await api.composeTaskDocument(template,value(JSON.parse(raw)));
+ expect(document).toEqual(api.composeDocument(template,prepared.value));
+ for(const [kind,modify] of [
+  ['missing',(q:any)=>{q.sections[0].data.parts[0].data.rows[1].code='BOX ';}],
+  ['duplicate',(q:any)=>{q.sections[0].data.prices.push({name:'BOX',amount:1});}],
+  ['no-value',(q:any)=>{delete q.sections[0].data.prices[0].amount;}],
+ ] as const){
+  const bad=structuredClone(request);modify(bad);
+  const result=prepareGeneration(template,{docKey:t.docKey,...bad});
+  const task=(await run(t,bad)).r;
+  expect(result.ok).toBe(false);expect(task.ok).toBe(false);
+  expect(task.issues[0].path).toContain(kind==='missing'?'/rows/1/code':kind==='duplicate'?'/prices/2/name':'/prices/0/amount');
+ }
+ s.inputSchema.fields.total.formula.lookup.valueField='name';
+ expect(validateTemplate(t).ok).toBe(false);
+});

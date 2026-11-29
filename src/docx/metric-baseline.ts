@@ -1,3 +1,4 @@
+import {paperSizePt} from '../composition/paperSize.js';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,dirname,isAbsolute} from 'node:path';
@@ -82,6 +83,7 @@ export async function prepareMetricBaselines(intent:ExportIntent,shaperPath:stri
    const decision:BaselineDecision={kind:'text-baseline-policy',nodeId:block.nodeId,scope:block.scope,
     fontSha256:style.font.sha256,policy:'retain-native',reason:'unverified-content',wordVerified:false};
    const retain=(reason:string)=>{decision.reason=reason;decisions.set(key(block.scope,block.nodeId),Object.freeze(decision));};
+   if(block.spans.some(span=>span.inlineStyleId)){retain('mixed-inline-style');continue;}
    const size=style.sizeHalfPoints/2,height=style.line.twips/20;
    const band=block.scope!=='nodes',hasPageFields=block.spans.some(s=>s.type==='system-page-field');
    if(node.props.heightMode==='fixed'||hasPageFields&&(!band||node.props.pageFieldLayout!=='compact')||band&&block.spans.some(s=>s.type!=='text'&&s.type!=='system-page-field')){retain('fixed-or-unbounded-generated-content');continue;}
@@ -156,7 +158,7 @@ export async function prepareMetricBaselines(intent:ExportIntent,shaperPath:stri
       const graphemes=new Set([...new Intl.Segmenter('th',{granularity:'grapheme'}).segment(block.text)].map(g=>g.index));
       const clusters=new Set(wholeRaw.glyphs.map((g:any)=>g.cluster));
       const boundaries=words.map(g=>g.index);
-      const page=section.page,pw=(page.orientation==='portrait'?210:297)*72/25.4;
+      const page=section.page,pw=paperSizePt(page)[0];
       const available=Math.min(pw-toPoints(page.margin.left)-toPoints(page.margin.right),
        (Math.round(pw*20)-toTwips(page.margin.left)-toTwips(page.margin.right))/20)-1.5;
       const envelope=concreteFontBounds(intent,style.font.id,style.sizeHalfPoints).maxWidth;
@@ -196,7 +198,7 @@ export async function prepareMetricBaselines(intent:ExportIntent,shaperPath:stri
     let tokenBounded=false;
     const section=(intent.document.sections as any[]).find(s=>s.rootIds.includes(block.nodeId));
     if(!Number.isFinite(maxWidth)&&section){
-     const page=section.page,pw=(page.orientation==='portrait'?210:297)*72/25.4;
+     const page=section.page,pw=paperSizePt(page)[0];
      const available=Math.min(pw-toPoints(page.margin.left)-toPoints(page.margin.right),
       (Math.round(pw*20)-toTwips(page.margin.left)-toTwips(page.margin.right))/20)-1.5;
      const envelope=concreteFontBounds(intent,style.font.id,style.sizeHalfPoints).maxWidth;

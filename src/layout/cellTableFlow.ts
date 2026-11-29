@@ -1,7 +1,8 @@
+import type {TableCut,RowShift} from './browserLayoutCache.js';
 import {resolveTableGrid} from '../composition/tableGrid.js';
 import type {GridCell} from '../composition/tableGrid.js';
 import {toPt} from '../composition/resolvedDocument.js';
-import type {ResolvedDocument,Table} from '../composition/resolvedDocument.js';
+import type {ResolvedDocument,Table,TableRow} from '../composition/resolvedDocument.js';
 import {measureCellContent} from './measureCellContent.js';
 import {nativeTableProbe} from './nativeTableProbe.js';
 import {resolveTableStroke,type ResolvedStroke,type TableBorderSide} from '../composition/strokeStyle.js';
@@ -20,7 +21,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  const xs=[0];for(const w of widths)xs.push(xs.at(-1)!+w);
  const labelIds=new Set((t.rowGroups??[]).flatMap(g=>g.groupLabel?[g.groupLabel.cellId]:[]));
  const cells:Cell[]=[];
- for(const c of grid.cells){const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
+ for(const c of grid.cells){if(runtime.checkpoint)await runtime.checkpoint();const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
   const probe=nativeTableProbe(t.id,n,runtime),padding=probe.padding,contentWidth=xs[c.column+c.colSpan]!-xs[c.column]!-padding.left-padding.right;
   if(Object.values(padding).some(v=>!Number.isFinite(v)||v<0))throw new LayoutError(c.id,'Invalid converted cell padding');
   if(!Number.isFinite(contentWidth)||contentWidth<=0)throw new LayoutError(c.id,'Cell padding leaves no content width');
@@ -38,6 +39,18 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  }
  const headerCount=t.props.headerRowCount,headerCells=cells.filter(c=>c.row<headerCount);
  const body=cells.filter(c=>c.row>=headerCount).map(c=>({...c,row:c.row-headerCount}));
+ // Index only opted-in paragraphs. Offsets remain live as lines flow between pages.
+ const keptParagraphs: {cell:Cell; first:Cell['lines'][number]; last:Cell['lines'][number]}[] = [];
+ for (const cell of body) {
+  for (let i = 0; i < cell.lines.length;) {
+   const first = cell.lines[i++]!;
+   const block = d.nodes[first.line.nodeId];
+   if (block?.type !== 'text-block' || !block.props.keepTogether) continue;
+   let last = first;
+   while (i < cell.lines.length && cell.lines[i]!.line.nodeId === block.id) last = cell.lines[i++]!;
+   if (last !== first) keptParagraphs.push({cell, first, last});
+  }
+ }
  const labelsById=new Map(body.filter(c=>c.label).map(c=>[c.id,c]));
  const rowIds=t.rowIds.slice(headerCount);
  const rowPositions=new Map(rowIds.map((id,i)=>[id,i]));
@@ -89,7 +102,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   const row=Math.min(rowIds.length-1,Math.max(0,ys.findLastIndex(y=>y<=from+eps)));
   const cursors=unfinished.filter(c=>c.row<=row&&c.row+c.rowSpan>row).map(c=>{
    const item=c.lines.find(l=>!l.drawn)!.line,extra={tableId:t.id,rowId:rowIds[c.row]!,cellId:c.id};
-   return formatCursor(d,item.nodeId,item.kind==='image-frame'?'image':'text',{...extra,...(item.kind==='text-line'?{lineIndex:c.lines.filter(l=>l.line.nodeId===item.nodeId&&l.drawn).length,...(item.line.run?.sourceStart===undefined?{}:{sourceOffset:item.line.run.sourceStart})}:{})});
+   return formatCursor(d,item.nodeId,item.kind==='image-frame'?'image':item.kind==='rule'?'node':'text',{...extra,...(item.kind==='text-line'?{lineIndex:c.lines.filter(l=>l.line.nodeId===item.nodeId&&l.drawn).length,...(item.line.run?.sourceStart===undefined?{}:{sourceOffset:item.line.run.sourceStart})}:{})});
   });
   if(pendingLabel){const c=pendingLabel;const n=d.nodes[c.id];if(n?.type==='table-cell')cursors.unshift(formatCursor(d,n.childIds[0]!,'text',{tableId:t.id,rowId:rowIds[c.row]!,cellId:c.id}));}
   const actual=cursors.some(c=>c.kind==='image')?'image-does-not-fit':reason;
@@ -98,7 +111,21 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  };
  for(const c of body)if(!s.bounded&&c.padding.top+c.padding.bottom>fullBodyHeight+eps)throw new LayoutError(c.id,'Cell padding exceeds printable page');
  if(!rowIds.length||geometry().ys.at(-1)!<=eps){if(s.y+headerHeight>s.bottom+eps)s.nextPage();if(headerCount)drawHeader();return;}
- pages: while(true){let g=geometry();if(from>=g.ys.at(-1)!-eps)break;
+ // The cut planner may inspect the row just beyond the available height. A
+ // proof row containing later ink also guards the trailing-padding decision.
+ // Replay paints current content and strokes; it never reuses drawing output.
+ const planCache=runtime.browserCache&&!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
+  body.every(c=>c.rowSpan===1)?runtime.browserCache:undefined;
+ const rowMetrics=planCache?rowIds.map((id,row)=>JSON.stringify([
+  (d.nodes[id] as TableRow).props.allowBreak,
+  cellsByRow.get(row)?.map(c=>[c.column,c.colSpan,c.padding.top,c.padding.bottom,c.lines.map(l=>l.line.heightPt)])
+ ])):undefined;
+ const prior=planCache?.previous(t.id);
+ let equalRows=0;
+ if(prior&&rowMetrics)while(equalRows<rowMetrics.length&&equalRows<prior.rows.length&&prior.rows[equalRows]===rowMetrics[equalRows])equalRows++;
+ const cuts:TableCut[]=[];
+ let canReplay=!!prior;
+ pages: while(true){if(runtime.checkpoint)await runtime.checkpoint();let g=geometry();if(from>=g.ys.at(-1)!-eps)break;
   for(const c of body)if(c.label&&g.ys[c.row+c.rowSpan]!>from+eps){c.label.active=c.label.shown?await c.label.continuation():c.label.first;c.label.windowFrom=from;}
   g=geometry();pendingLabel=undefined;
   const hh=first||t.props.repeatHeaderRows?headerHeight:0,capacity=s.bottom-s.y-hh;
@@ -106,6 +133,20 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   for(const c of body)if(!s.bounded&&c.label&&g.ys[c.row+c.rowSpan]!>from+eps&&labelHeight(c)>full+eps){const error=new LayoutError(c.id,'Group label cannot fit a usable page');error.reason='group-label-does-not-fit';throw error;}
   for(const [i,id] of rowIds.entries()){const r=d.nodes[id];if(!s.bounded&&r?.type==='table-row'&&!r.props.allowBreak&&g.ys[i+1]!>from+eps&&g.heights[i]!>full+eps)throw new LayoutError(id,'Protected row exceeds page');}
   for(const c of body)for(const l of c.lines)if(!s.bounded&&!l.drawn&&l.line.heightPt+c.padding.top+c.padding.bottom>full+eps)throw new LayoutError(l.line.nodeId,l.line.kind==='image-frame'?'Image frame cannot fit with table header and padding':'Next whole line cannot fit with header');
+  const saved=canReplay?prior?.cuts[cuts.length]:undefined;
+  if(saved&&saved.requiredRows<=equalRows&&saved.from===from&&saved.capacity===capacity&&saved.header===hh){
+   for(const shift of saved.shifts){
+    for(const line of body[shift.cell]!.lines.slice(shift.line))line.offset+=shift.delta;
+   }
+   if(saved.shifts.length)g=geometry();
+   if(hh)drawHeader();
+   paint(body,g.ys,from,saved.paintTo,s.y,hh>0);
+   s.y+=saved.cut-from;from=saved.cut;first=false;
+   cuts.push(saved);planCache!.stats.replayedCuts++;s.nextPage();continue;
+  }
+  canReplay=false;
+  const shifts:RowShift[]=[];
+  const guard=planCache?rowIds.findIndex((_,row)=>g.ys[row]!>from+capacity+eps&&cellsByRow.get(row)?.some(c=>c.lines.length>0)):-1;
   let cut=Math.min(g.ys.at(-1)!,from+capacity);
   const pending=body.flatMap(c=>c.lines.filter(l=>!l.drawn).map(l=>({start:g.ys[c.row]!+l.offset,end:g.ys[c.row]!+l.offset+l.line.heightPt+c.padding.bottom})));
   // Carry the final line with trailing padding rather than create an empty
@@ -158,6 +199,30 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   // Relax only when no legal two-line split fits even a fresh usable page.
   let paragraphCut=true;
   while(paragraphCut){paragraphCut=false;
+   for (const {cell, first: firstItem, last} of keptParagraphs) {
+    if (firstItem.drawn) continue;
+    const base = g.ys[cell.row]!;
+    const start = base + firstItem.offset - cell.padding.top;
+    const end = base + last.offset + last.line.heightPt + cell.padding.bottom;
+    if (cut <= start + eps || cut >= end - eps) continue;
+
+    // Roll back to a legal boundary if the paragraph starts inside a protected row.
+    let before = Math.max(start, from);
+    let after = end;
+    for (let i = cell.row; i < cell.row + cell.rowSpan; i++) {
+     const row = d.nodes[rowIds[i]!];
+     if (row?.type !== 'table-row' || row.props.allowBreak) continue;
+     const top = g.ys[i]!, bottom = g.ys[i + 1]!;
+     if (before > top + eps && before < bottom - eps) before = Math.max(from, top);
+     if (after > top + eps && after < bottom - eps) after = bottom;
+    }
+    const nextHeader = t.props.repeatHeaderRows || (first && before <= from + eps) ? headerHeight : 0;
+    const freshCapacity = (s.nextCapacity ?? (s.bottom - s.top)) - nextHeader;
+    // An oversized paragraph must retain ordinary pagination on a fresh page.
+    if (!s.bounded && (after - before > freshCapacity + eps ||
+        (before <= from + eps && s.y <= s.top + eps && freshCapacity <= capacity + eps))) continue;
+    if (before < cut - eps) { cut = before; paragraphCut = true; }
+   }
    for(const c of body){const row=d.nodes[rowIds[c.row]!];
     if(c.rowSpan!==1||c.label||row?.type!=='table-row'||!row.props.allowBreak)continue;
     const base=g.ys[c.row]!;
@@ -196,7 +261,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   let shifted=true;
   while(shifted){shifted=false;
    for(const c of body){const base=g.ys[c.row]!;const index=c.lines.findIndex(l=>!l.drawn&&base+l.offset<cut+c.padding.top-eps&&base+l.offset+l.line.heightPt+c.padding.bottom>cut+eps);
-    if(index>=0){const delta=cut+c.padding.top-base-c.lines[index]!.offset;for(const l of c.lines.slice(index))l.offset+=delta;shifted=true;g=geometry();}}
+    if(index>=0){const delta=cut+c.padding.top-base-c.lines[index]!.offset;
+     if(planCache&&guard>=0)shifts.push({cell:body.indexOf(c),line:index,delta});
+     for(const l of c.lines.slice(index))l.offset+=delta;shifted=true;g=geometry();}}
   }
   // Do not paint the empty start of a row whose content all moved forward.
   // Keep the layout cut unchanged: only the visible border/fill ends earlier.
@@ -213,8 +280,12 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    if(!lines.length||lines.some(({l,y})=>l.drawn||(y>=from-eps&&y+l.line.heightPt<=paintTo+eps)))break;
    paintTo=start;
   }
+  if(planCache&&guard>=0&&cut<g.ys.at(-1)!-eps&&(cuts.at(-1)?.cut??0)===from){
+   cuts.push({from,capacity,header:hh,cut,paintTo,requiredRows:guard+1,shifts});
+  }
   if(hh)drawHeader();paint(body,g.ys,from,paintTo,s.y,hh>0);s.y+=cut-from;from=cut;first=false;
   if(from<g.ys.at(-1)!-eps){if(s.bounded)stop();s.nextPage();}
  }
  if(body.some(c=>c.lines.some(l=>!l.drawn)))throw new LayoutError(t.id,'Merged table left pending content');
+ if(rowMetrics&&cuts.length)planCache!.save(t.id,rowMetrics,cuts);
 }

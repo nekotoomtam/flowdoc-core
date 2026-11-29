@@ -1,3 +1,4 @@
+import {paperSizePt} from '../composition/paperSize.js';
 import {measureText} from './measureText.js';
 import { toPt } from '../composition/resolvedDocument.js';
 import type { ResolvedDocument } from '../composition/resolvedDocument.js';
@@ -5,6 +6,8 @@ import type { DrawDocument, DrawPage, Glyph } from '../pdf/drawContract.js';
 
 export interface ShapedText {glyphs:Glyph[];ascentPt:number;descentPt:number;inkLeftPt?:number;inkRightPt?:number;glyphInkBoundsPt?:({left:number;right:number}|null)[]}
 export interface TextRuntime {
+ browserCache?:import('./browserLayoutCache.js').BrowserLayoutCache;
+ checkpoint?():Promise<void>;
  /** Internal, opt-in measurement experiment. Not a document contract or a Word compatibility guarantee. */
  spacingProbe?:{
   lineBox?(nodeId:string,style:import('../composition/resolvedDocument.js').TextStyle):{heightPt:number;baselineOffsetPt:number}|undefined;
@@ -29,8 +32,7 @@ export class LayoutError extends Error {
 }
 export async function textFlow(document:ResolvedDocument,runtime:TextRuntime):Promise<DrawDocument>{
  const page=document.book.page;
- const [w,h]=page.orientation==='portrait'?[210,297]:[297,210];
- const widthPt=w!*72/25.4,heightPt=h!*72/25.4;
+ const [widthPt,heightPt]=paperSizePt(page);
  const left=toPt(page.margin.left),right=widthPt-toPt(page.margin.right),top=toPt(page.margin.top),bottom=heightPt-toPt(page.margin.bottom);
  const available=right-left, epsilon=1e-6;
  const pages:DrawPage[]=[];
