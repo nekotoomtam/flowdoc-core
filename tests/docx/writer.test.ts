@@ -5,6 +5,11 @@ import {imageDocument,imageProvider} from './imageFixtures.js';
 import {readFileSync} from 'node:fs';
 import {preflightDocx,deriveExportIntent} from '../../src/docx/profile.js';
 import {writeDocx} from '../../src/docx/writer.js';
+import * as nativeSections from '../../src/docx/sections.js';
+import * as sourceXml from '../../src/docx/source-layout-xml.js';
+import * as fontCorrection from '../../src/docx/font-signature.js';
+import * as endingRepair from '../../src/docx/ending-area.js';
+import {endingDocument} from '../helpers/endingArea.js';
 function privateFonts(){return {images:[],fonts:fonts().fonts.map((f,i)=>({id:f.id,legacyAlias:['regular','bold','italic','boldItalic'][i] as any,weight:i===1||i===3?700:400,style:i>=2?'italic' as const:'normal' as const,bytes:readFileSync(f.path),sha256:f.sha256,license:{bytes:readFileSync(f.licenses[0]!.path),sha256:f.licenses[0]!.sha256}}))};}
 import {createDocxEngine} from '../../src/index.js';
 import {fonts,staged,composedFixture,noImages} from './helpers.js';
@@ -61,4 +66,40 @@ it.each([1,100])('enforces private model/expanded XML package budget %s before o
 it('rejects accessors before evaluating caller-defined getters',async()=>{
  const e=await createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const d=composedFixture(),s=staged();let evaluated=false;Object.defineProperty(d,'nodes',{enumerable:true,get(){evaluated=true;throw Error('getter');}});
  expect(await e.value.generateDocxTo(d,noImages,s.output)).toMatchObject({ok:false,issues:[{code:'DOCX_INPUT_INVALID'}]});expect(evaluated).toBe(false);expect(s.chunks).toEqual([]);
+});
+
+it('does not read the native build container after handing the package to source XML',async()=>{
+ const build=nativeSections.buildSections,serialize=sourceXml.serializeSourceLayout;let handedOff=false,lateReads=0;
+ const a=vi.spyOn(nativeSections,'buildSections').mockImplementation((...args)=>new Proxy(build(...args),{get(target,key,receiver){if(handedOff){lateReads++;throw Error('Native build container read after source handoff');}return Reflect.get(target,key,receiver);}}));
+ const b=vi.spyOn(sourceXml,'serializeSourceLayout').mockImplementation(async(...args)=>{handedOff=true;return serialize(...args);});
+ try{const e=await createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const s=staged(),r=await e.value.generateDocxTo(composedFixture(),noImages,s.output);
+  expect(r.ok,JSON.stringify(r)).toBe(true);expect(lateReads).toBe(0);expect(b).toHaveBeenCalledTimes(1);expect(s.aborts).toEqual([]);
+ }finally{b.mockRestore();a.mockRestore();}
+});
+
+it.each(['pack','ending','font'] as const)('aborts once and publishes nothing when native preparation fails at %s',async phase=>{
+ let hook:ReturnType<typeof vi.spyOn>;
+ if(phase==='pack')hook=vi.spyOn(Packer,'toBuffer').mockRejectedValue(Error('injected pack'));
+ else if(phase==='ending')hook=vi.spyOn(endingRepair,'finishEndingAreas').mockRejectedValue(Error('injected ending'));
+ else hook=vi.spyOn(fontCorrection,'correctFontSignatures').mockImplementation(()=>{throw Error('injected font');});
+ try{const e=await createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const s=staged(),r=await e.value.generateDocxTo(phase==='ending'?endingDocument():composedFixture(),noImages,s.output);
+  expect(r).toMatchObject({ok:false,issues:[{code:'DOCX_SERIALIZATION_FAILED',message:'injected '+phase}]});expect(s.chunks).toEqual([]);expect(s.aborts).toEqual(['DOCX_SERIALIZATION_FAILED']);expect(hook).toHaveBeenCalledTimes(1);
+ }finally{hook!.mockRestore();}
+});
+
+it('cancels after native preparation without staged writes or duplicate cleanup',async()=>{
+ const controller=new AbortController(),correct=fontCorrection.correctFontSignatures,hook=vi.spyOn(fontCorrection,'correctFontSignatures').mockImplementation((...args)=>{const xml=correct(...args);queueMicrotask(()=>controller.abort());return xml;});
+ try{const e=await createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const s=staged(),r=await e.value.generateDocxTo(composedFixture(),noImages,s.output,{signal:controller.signal});expect(r).toMatchObject({ok:false,issues:[{code:'DOCX_CANCELLED'}]});expect(s.chunks).toEqual([]);expect(s.aborts).toEqual(['DOCX_CANCELLED']);}finally{hook.mockRestore();}
+});
+
+it('keeps the original packed bytes when no post-pack change is needed',async()=>{
+ const pack=Packer.toBuffer.bind(Packer);let original:Buffer|undefined;
+ const a=vi.spyOn(Packer,'toBuffer').mockImplementation(async(...args)=>original=await pack(...args)),b=vi.spyOn(fontCorrection,'correctFontSignatures').mockImplementation(xml=>xml);
+ try{const e=await createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const s=staged(),r=await e.value.generateDocxTo(composedFixture(),noImages,s.output);expect(r.ok,JSON.stringify(r)).toBe(true);expect(Buffer.concat(s.chunks)).toEqual(original);expect(s.aborts).toEqual([]);}finally{b.mockRestore();a.mockRestore();}
+});
+
+it.each([false,true])('preserves commit failure and cleanup ownership (abort failure %s)',async abortFails=>{
+ const p=preflightDocx(composedFixture(),privateFonts());if(!p.ok)throw Error(JSON.stringify(p));const i=deriveExportIntent(p.value);if(!i.ok)throw Error(JSON.stringify(i));let writes=0,commits=0,aborts=0;
+ const r=await writeDocx(i.value,{async write(){writes++;},async commit(){commits++;throw Error('commit failed');},async abort(){aborts++;if(abortFails)throw Error('abort failed');}});
+ expect(r).toMatchObject({ok:false,issues:abortFails?[{code:'DOCX_SERIALIZATION_FAILED',message:'commit failed'},{code:'DOCX_CLEANUP_FAILED',message:'abort failed'}]:[{code:'DOCX_SERIALIZATION_FAILED',message:'commit failed'}]});expect(writes).toBe(1);expect(commits).toBe(1);expect(aborts).toBe(1);
 });
