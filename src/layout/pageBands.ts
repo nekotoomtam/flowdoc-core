@@ -9,6 +9,7 @@ import type {PdfImageMetadata} from '../pdf/streamResources.js';
 import {LayoutError,type TextRuntime} from './textFlow.js';
 import {measureText} from './measureText.js';
 import {cellTableFlow} from './cellTableFlow.js';
+import type {MeasuredCellItem} from './measureCellContent.js';
 import type {ResolvedDocument} from '../composition/resolvedDocument.js';
 export interface MeasuredBand {fills:NonNullable<import('../pdf/drawContract.js').DrawPage['fills']>;borders:import("../pdf/drawContract.js").Border[];heightPt:number;commands:GlyphRun[];images:DrawImage[];pageFields:RelativePageField[];numberBlocks:Set<string>;pageTexts:Omit<import('../pdf/drawContract.js').PageText,'pageIndex'|'sectionId'>[]}
 export function selectPageBands(modes:{headerMode?:BandMode;footerMode?:BandMode},role:string,index:number):{header:boolean;footer:boolean}{
@@ -38,25 +39,38 @@ export async function measurePageBand(b:ResolvedBand,styles:Record<string,TextSt
    const tableDocument={nodes:b.nodes,styles,sourceMap:b.sourceMap} as ResolvedDocument;
    const start=at;
    const outlines=new Map<string,{left:number;right:number;top:number;bottom:number}>();
+   const emitItem=(item:MeasuredCellItem,left:number,y:number,available:number)=>{
+    if(item.kind==='frame'){
+     const {box}=item,half=box.stroke.widthPt/2;
+     const x1=left+half,x2=left+box.width-half,y1=y+half,y2=y+item.heightPt-half;
+     for(const [x1Pt,y1Pt,x2Pt,y2Pt] of [[x1,y1,x2,y1],[x2,y1,x2,y2],[x1,y2,x2,y2],[x1,y1,x1,y2]] as const)
+      out.borders.push({nodeId:item.nodeId,x1Pt,y1Pt,x2Pt,y2Pt,...strokePaintProps(box.stroke)});
+     let childY=y+box.top;
+     for(const child of item.items){
+      emitItem(child,left+box.left,childY,box.innerWidth);
+      childY+=child.heightPt;
+     }
+     return;
+    }
+    if(item.kind==='text-line'){
+     const node=b.nodes[item.nodeId];
+     if(node?.type==='text-block'&&node.props.outline){
+      const box=outlines.get(node.id),bottom=y+item.heightPt-.25;
+      if(box)box.bottom=bottom;
+      else outlines.set(node.id,{left:left+.25,right:left+available-.25,top:y+.25,bottom});
+     }
+     const run=item.line.run;
+     if(run)out.commands.push({...run,id:`band-run-${serial++}`,bounds:{...run.bounds,xPt:left+run.bounds.xPt,yPt:y}});
+    }else if(item.kind==='rule'){
+     const border=ruleBorder(item.nodeId,item.rule,left,y);if(border)out.borders.push(border);
+    }else emitImage(item.nodeId,item.resourceId,item.align,item.frameWidth,item.heightPt,left,y,available);
+   };
    await cellTableFlow(tableDocument,n,runtime,{
     top:start,bottom:pageHeightPt,left:x,availableWidth:width,get y(){return at;},set y(value){at=value;},
     nextPage(){throw new LayoutError(id,'Table exceeds available page band height');},
     fill(xPt,yPt,widthPt,heightPt,color,nodeId){out.fills.push({xPt,yPt,widthPt,heightPt,color,nodeId});},
     border(x1Pt,y1Pt,x2Pt,y2Pt,nodeId,stroke){if(stroke)out.borders.push({x1Pt,y1Pt,x2Pt,y2Pt,nodeId,...strokePaintProps(stroke)});},
-    emitItem(item,left,y,available){
-     if(item.kind==='text-line'){
-      const node=b.nodes[item.nodeId];
-      if(node?.type==='text-block'&&node.props.outline){
-       const box=outlines.get(node.id),bottom=y+item.heightPt-.25;
-       if(box)box.bottom=bottom;
-       else outlines.set(node.id,{left:left+.25,right:left+available-.25,top:y+.25,bottom});
-      }
-      const run=item.line.run;
-      if(run)out.commands.push({...run,id:`band-run-${serial++}`,bounds:{...run.bounds,xPt:left+run.bounds.xPt,yPt:y}});
-     }else if(item.kind==='rule'){
-      const border=ruleBorder(item.nodeId,item.rule,left,y);if(border)out.borders.push(border);
-     }else emitImage(item.nodeId,item.resourceId,item.align,item.frameWidth,item.heightPt,left,y,available);
-    }
+    emitItem
    });
    for(const [nodeId,{left,right,top,bottom}] of outlines){
     for(const [x1Pt,y1Pt,x2Pt,y2Pt] of [[left,top,right,top],[right,top,right,bottom],[left,bottom,right,bottom],[left,top,left,bottom]] as const)

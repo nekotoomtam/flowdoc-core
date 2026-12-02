@@ -22,10 +22,14 @@ export interface Table {rowGroups?:ResolvedRowGroup[];id:string;type:'table';pro
 export interface TableRow {id:string;type:'table-row';props:{allowBreak:boolean};cellIds:string[]}
 export type CellPadding=Partial<Record<'top'|'right'|'bottom'|'left',Length>>;
 export interface TableCell {id:string;type:'table-cell';props:{fillColor?:string;columnIndex?:number;rowSpan?:number;colSpan?:number;padding?:CellPadding};childIds:string[]}
+export interface FrameBlock {
+  id:string;type:'frame';childIds:string[];
+  props:{width?:Length;height?:Length;minHeight?:Length;padding?:CellPadding;border?:{width?:Length;color?:string}};
+}
 export interface ImageBlock {id:string;type:'image';props:{width:Length;height:Length;align?:'left'|'center'|'right';resourceId:string}}
 export type ContentsScope={kind:'section'}|{kind:'document'};
 export interface ContentsBlock {id:string;type:'table-of-contents';props:{textStyleId:string;scope?:ContentsScope}}
-export type DocumentNode=PageBreak|LineBlock|TextBlock|Table|TableRow|TableCell|ImageBlock|ContentsBlock;
+export type DocumentNode=PageBreak|LineBlock|TextBlock|Table|TableRow|TableCell|ImageBlock|ContentsBlock|FrameBlock;
 export interface FormatInstance {sectionId:string;areaId:string;areaEntryIndex:number;areaFormatId:string;format:string;sizing:import('../template/formatSizing.js').FormatSizing;rootIds:string[];rootStartIndex?:number}
 export interface EndingArea {areaId:string;verticalAlign:'bottom';rootStartIndex:number;rootIds:string[]}
 export interface ResolvedDocument {
@@ -37,4 +41,4 @@ export interface ResolvedDocument {
 }
 export function toPt(length:Length):number {return length.unit==='mm'?length.value*72/25.4:length.value;}
 
-export interface ResolvedBand {firstPageOnly?:string[];placement?:import("../template/types.js").BandPlacement;rootIds:string[];nodes:Record<string,LineBlock|TextBlock|ImageBlock|Table|TableRow|TableCell|import('../template/types.js').BandColumns>;sourceMap:Record<string,SourceEntry>;baseTextStyleId:string;sizing?:import('../template/types.js').BandSizing;gap?:Length}
+export interface ResolvedBand {firstPageOnly?:string[];placement?:import("../template/types.js").BandPlacement;rootIds:string[];nodes:Record<string,LineBlock|TextBlock|ImageBlock|Table|TableRow|TableCell|FrameBlock|import('../template/types.js').BandColumns>;sourceMap:Record<string,SourceEntry>;baseTextStyleId:string;sizing?:import('../template/types.js').BandSizing;gap?:Length}

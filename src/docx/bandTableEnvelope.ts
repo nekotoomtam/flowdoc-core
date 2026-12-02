@@ -4,6 +4,7 @@ import {textEnvelope} from './font-envelope.js';
 import {required,type ExportIntent} from './types.js';
 import {toPoints} from './units.js';
 import {tableStrokeEnvelope} from '../composition/strokeStyle.js';
+import {frameBox} from '../composition/frame.js';
 
 export function bandTableEnvelope(intent:ExportIntent,scope:string,id:string){
  const nodes=sourceGraph(intent,scope),table=nodes[id];
@@ -21,6 +22,11 @@ export function bandTableEnvelope(intent:ExportIntent,scope:string,id:string){
     const n=nodes[child];
     if(n.type==='image'){imageReferences++;content+=toPoints(n.props.height)+1;}
     else if(n.type==='line')content+=nativeRule(n,width).heightPt;
+    else if(n.type==='frame'){
+     const box=frameBox(n,width);
+     const text=n.childIds.reduce((sum:number,id:string)=>sum+textEnvelope(intent,id,scope,box.innerWidth),0);
+     content+=(box.fixedHeight??Math.max(box.minHeight,box.top+box.bottom+text))+1;
+    }
     else content+=n.props.outline?textEnvelope(intent,child,scope,width-4)+3:textEnvelope(intent,child,scope,width);
    }
    const extent=(pad.top+pad.bottom)/20+Math.max(content,1);

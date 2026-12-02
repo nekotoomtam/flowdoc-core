@@ -6,6 +6,7 @@ import {sourceGraph,fieldDigitBudget} from './fields.js';
 import {fail,type ExportIntent} from './types.js';
 import {toPoints} from './units.js';
 import {hasCompoundTableStroke} from '../composition/strokeStyle.js';
+import {frameBox} from '../composition/frame.js';
 interface Extent {height:number;firstLineHeight:number;lines:number;}
 const records=new WeakMap<ExportIntent,ReadonlyMap<string,Extent>>();
 const key=(scope:string,id:string,width:number,start=0)=>JSON.stringify([scope,id,width,start]);
@@ -30,7 +31,13 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
    for(const rid of n.rowIds)for(const [i,cid]of b.nodes[rid].cellIds.entries()){
     const c=b.nodes[cid],col=c.props.columnIndex??i,span=c.props.colSpan??1,pad=table.cells.find(c=>c.nodeId===cid)!.paddingTwips;
     const width=(table.columnTwips.slice(col,col+span).reduce((sum,w)=>sum+w,0)-pad.left-pad.right)/20;
-    for(const child of c.childIds)add(scope,child,width-(b.nodes[child].props.outline?4:0));
+    for(const child of c.childIds){
+     const node=b.nodes[child];
+     if(node.type==='frame'){
+      const {innerWidth}=frameBox(node,width);
+      for(const id of node.childIds)add(scope,id,innerWidth);
+     }else add(scope,child,width-(node.props.outline?4:0));
+    }
    }
   }else if(n.type==='columns'){
    const gap=n.props.gap?toPoints(n.props.gap):0,total=n.columns.reduce((sum:number,c:any)=>sum+c.weight,0),usable=available-gap*(n.columns.length-1);

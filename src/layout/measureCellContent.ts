@@ -7,10 +7,12 @@ import type {MeasuredLine} from './measureText.js';
 import {LayoutError} from './textFlow.js';
 import type {TextRuntime} from './textFlow.js';
 import {measureRule} from './line.js';
+import {frameBox} from '../composition/frame.js';
 export type MeasuredCellItem=
  | {kind:'rule';nodeId:string;heightPt:number;rule:ReturnType<typeof measureRule>}
  | {kind:'text-line';nodeId:string;heightPt:number;line:MeasuredLine}
- | {kind:'image-frame';nodeId:string;heightPt:number;frameWidth:number;align:'left'|'center'|'right';resourceId:string};
+ | {kind:'image-frame';nodeId:string;heightPt:number;frameWidth:number;align:'left'|'center'|'right';resourceId:string}
+ | {kind:'frame';nodeId:string;heightPt:number;box:ReturnType<typeof frameBox>;items:MeasuredCellItem[]};
 export interface PaddingPt {top:number;right:number;bottom:number;left:number}
 export function resolveCellPadding(padding?:CellPadding):PaddingPt {
  const side=(key:keyof PaddingPt)=>padding?.[key]===undefined?4:toPt(padding[key]);
@@ -44,7 +46,13 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
    const frameWidth=toPt(n.props.width),heightPt=toPt(n.props.height);
    if(frameWidth>contentWidth+1e-6)throw new LayoutError(id,'Image frame exceeds cell content width');
    items.push({kind:'image-frame',nodeId:id,heightPt,frameWidth,align:n.props.align??'left',resourceId:n.props.resourceId});
-  }else throw new LayoutError(id,'Expected TextBlock or Image');
+  }else if(n?.type==='frame'){
+   const box=frameBox(n,contentWidth);
+   if(!box.fits)throw new LayoutError(id,'Frame exceeds available cell width or fixed height');
+   const children=await measureCellContent(d,n.childIds,box.innerWidth,runtime);
+   const heightPt=box.fixedHeight??Math.max(box.minHeight,box.top+box.bottom+children.reduce((sum,line)=>sum+line.heightPt,0));
+   items.push({kind:'frame',nodeId:id,heightPt,box,items:children});
+  }else throw new LayoutError(id,'Unsupported cell content');
  }
  return items;
 }
