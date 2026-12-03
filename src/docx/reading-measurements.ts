@@ -26,6 +26,10 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
   for(const child of c.childIds)add('nodes',child,width);slot(c.childIds,width);
  }};
  const band=(scope:string,b:any,width:number)=>{
+  const measureFrame=(node:import('../composition/resolvedDocument.js').FrameBlock,available:number)=>{
+   const {innerWidth}=frameBox(node,available);
+   for(const id of node.childIds)add(scope,id,innerWidth);
+  };
   const walk=(ids:string[],available:number)=>{for(const id of ids){const n=b.nodes[id];if(n.type==='text-block')add(scope,id,available);else if(n.type==='table'){
    const table=intent.tables.find(t=>t.scope===scope&&t.nodeId===id)!;
    for(const rid of n.rowIds)for(const [i,cid]of b.nodes[rid].cellIds.entries()){
@@ -33,13 +37,12 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
     const width=(table.columnTwips.slice(col,col+span).reduce((sum,w)=>sum+w,0)-pad.left-pad.right)/20;
     for(const child of c.childIds){
      const node=b.nodes[child];
-     if(node.type==='frame'){
-      const {innerWidth}=frameBox(node,width);
-      for(const id of node.childIds)add(scope,id,innerWidth);
-     }else add(scope,child,width-(node.props.outline?4:0));
+     if(node.type==='frame')measureFrame(node,width);
+     else add(scope,child,width-(node.props.outline?4:0));
     }
    }
-  }else if(n.type==='columns'){
+  }else if(n.type==='frame')measureFrame(n,available);
+  else if(n.type==='columns'){
    const gap=n.props.gap?toPoints(n.props.gap):0,total=n.columns.reduce((sum:number,c:any)=>sum+c.weight,0),usable=available-gap*(n.columns.length-1);
    for(const c of n.columns)walk(c.childIds,usable*c.weight/total);
   }}};walk(b.rootIds,width);

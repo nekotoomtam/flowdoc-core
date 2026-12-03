@@ -51,9 +51,9 @@ const take = <T>(r: Result<T>): T => { if (!r.ok) {
     fail(e.code, e.path ?? 'nodes', e.message);
 } return r.value; };
 export function structuralParagraph(afterTwips = 0,beforeTwips = 0) { return new Paragraph({ run: { size: 2, sizeComplexScript: 2, bold: false, italics: false }, spacing: { before: beforeTwips, after: afterTwips, line: 20, lineRule: LineRuleType.EXACT } }); }
-function nativeFrame(intent:ExportIntent,node:FrameBlock,availableWidth:number,scope:string,navigation?:NavigationContext){
+export function nativeFrame(intent:ExportIntent,node:FrameBlock,availableWidth:number,scope:string,navigation?:NavigationContext){
  const box=frameBox(node,availableWidth);
- if(!box.fits)fail('DOCX_GEOMETRY_UNREPRESENTABLE',scope+'.'+node.id,'Frame exceeds available cell width or fixed height',node.id);
+ if(!box.fits)fail('DOCX_GEOMETRY_UNREPRESENTABLE',scope+'.'+node.id,'Frame exceeds available width or fixed height',node.id);
  const twips=(pt:number)=>Math.round(pt*20);
  const width={type:WidthType.DXA,size:twips(box.width)};
  const edge=nativeStroke(box.stroke);

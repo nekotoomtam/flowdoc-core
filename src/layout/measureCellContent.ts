@@ -48,7 +48,7 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
    items.push({kind:'image-frame',nodeId:id,heightPt,frameWidth,align:n.props.align??'left',resourceId:n.props.resourceId});
   }else if(n?.type==='frame'){
    const box=frameBox(n,contentWidth);
-   if(!box.fits)throw new LayoutError(id,'Frame exceeds available cell width or fixed height');
+   if(!box.fits)throw new LayoutError(id,'Frame exceeds available width or fixed height');
    const children=await measureCellContent(d,n.childIds,box.innerWidth,runtime);
    const heightPt=box.fixedHeight??Math.max(box.minHeight,box.top+box.bottom+children.reduce((sum,line)=>sum+line.heightPt,0));
    items.push({kind:'frame',nodeId:id,heightPt,box,items:children});

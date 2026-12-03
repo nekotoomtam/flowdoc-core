@@ -335,7 +335,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             }
             else if (n.type === 'frame' && band) {
                 const box=frameBox(n,available);
-                requireValue(box.fits,at+'.props','Frame exceeds available cell width or fixed height');
+                requireValue(box.fits,at+'.props','Frame exceeds available width or fixed height');
                 for(const cid of n.childIds)
                     visit(cid,['text-block'],box.innerWidth,true);
             }
@@ -351,7 +351,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(Number.isFinite(c.weight) && c.weight > 0, at + '.columns', 'Invalid band weight');
                     idList(c.childIds, at + '.columns.childIds');
                     for (const cid of c.childIds)
-                        visit(cid, ['text-block', 'image', 'line', 'columns'], usable * c.weight / total);
+                        visit(cid, ['text-block', 'image', 'line', 'columns', 'frame'], usable * c.weight / total);
                 }
             }
             else

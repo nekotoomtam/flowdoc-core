@@ -6,7 +6,7 @@ import { requireGenuineIntent, intentResourceBytes } from './profile.js';
 import { toPoints,toTwips } from './units.js';
 import { ownsPoint } from './text-intent.js';
 import {measuredReadingExtent,hasReadingMeasurements} from './reading-measurements.js';
-import {bandTableEnvelope} from './bandTableEnvelope.js';
+import {bandTableEnvelope,frameEnvelope} from './bandTableEnvelope.js';
 import {textEnvelope} from './font-envelope.js';
 export interface Fragment {
     nodeId: string;
@@ -91,6 +91,7 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
                     else if(n.type==='image')sum+=toPoints(n.props.height)+1;
                     else if(n.type==='line')sum+=1+Math.round((n.props.thickness?toPoints(n.props.thickness):.5)*8)/8+((n.props.spaceBefore?toTwips(n.props.spaceBefore):0)+(n.props.spaceAfter?toTwips(n.props.spaceAfter):0))/20;
                     else if(n.type==='table')sum+=bandTableEnvelope(intent,scope,id).height+1;
+                    else if(n.type==='frame')sum+=frameEnvelope(intent,scope,n,width)+1;
                     else if(n.type==='columns'){const gap=n.props.gap?toPoints(n.props.gap):0,total=n.columns.reduce((v:number,c:any)=>v+c.weight,0);sum+=Math.max(1,...n.columns.map((c:any)=>stack(c.childIds,(width-gap*(n.columns.length-1))*c.weight/total)));}
                     else return Infinity;
                 }if(ids.length&&b.nodes[ids.at(-1)!].type==='columns')sum+=1;return sum;};
