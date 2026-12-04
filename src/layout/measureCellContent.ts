@@ -25,6 +25,11 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
    const inset=n.props.outline?2:0,width=contentWidth-2*inset;
    if(inset&&width<=0)throw new LayoutError(id,'Text outline exceeds cell content width');
    const style=d.styles[n.props.textStyleId]!;
+   // A compact band counter occupies one line. Its ink is shaped after pagination.
+   if(n.props.pageFieldLayout==='compact'){
+    items.push({kind:'text-line',nodeId:id,heightPt:style.lineHeightPt,line:{heightPt:style.lineHeightPt}});
+    continue;
+   }
    const plain=()=>measureText(n,style,width,runtime);
    const styled=n.children.some(c=>c.type==='text'&&(c.textStyleId||c.styleOverride));
    const cache=runtime.browserCache;

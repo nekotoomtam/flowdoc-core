@@ -70,3 +70,40 @@ it('counts pages by Section instance for compact and reserved-slot page fields',
   expect(page.commands.filter(c=>/^system-page-\d+$/.test(c.id)).map(c=>c.text)).toEqual(['1']);
  }
 });
+
+it('keeps a compact page counter in a merged header cell when one Section overflows',async()=>{
+ const t=ownedTemplate();
+ const section=t.sections[0];
+ t.sections=[section];
+ section.numbering={mode:'restart',startAt:1};
+ const pt=(value:number)=>({value,unit:'pt'});
+ const counter=node();
+ counter.props.textAlign='right';
+ counter.children.at(-1).field='sectionTotal';
+ const label=(id:string,text:string)=>({...node(),id,props:{textStyleId:'body'},children:[{id:id+'-text',type:'text',text}]});
+ section.header.fragment={rootIds:['table'],nodes:{
+  table:{id:'table',type:'table',props:{headerRowCount:0,repeatHeaderRows:false},columns:[{width:pt(150)},{width:pt(100)}],rowIds:['row1','row2']},
+  row1:{id:'row1',type:'table-row',props:{allowBreak:false},cellIds:['port','pages']},
+  row2:{id:'row2',type:'table-row',props:{allowBreak:false},cellIds:['delivery']},
+  port:{id:'port',type:'table-cell',props:{columnIndex:0},childIds:['port-label']},
+  delivery:{id:'delivery',type:'table-cell',props:{columnIndex:0},childIds:['delivery-label']},
+  pages:{id:'pages',type:'table-cell',props:{columnIndex:1,rowSpan:2,padding:{top:pt(7),right:pt(9)}},childIds:['a']},
+  'port-label':label('port-label','Port of Discharge'),
+  'delivery-label':label('delivery-label','Place of delivery'),
+  a:counter,
+ }};
+ const q=ownedRequest(t);
+ q.sections=[{...q.sections[0],data:{title:Array.from({length:66},(_,i)=>'Cargo row '+(i+1)).join('\n')}},{...q.sections[0],instanceKey:'next-order'}];
+ const v=ok(validateTemplate(t));
+ const resolved=ok(composeDocument(v,ok(prepareGeneration(v,q))));
+ const m=await measurePageBand(resolved.sections[0].header,resolved.styles,300,fakeRuntime,{});
+ expect(m.pageTexts).toEqual([expect.objectContaining({xPt:154,yPt:7,widthPt:87})]);
+ const flow=await documentFlow(resolved,fakeRuntime);
+ await fillPageFields(flow,fakeRuntime);
+ const runs=flow.pages.map(p=>p.commands.filter(c=>c.id.startsWith('system-page-text')));
+ expect(runs.map(page=>page.map(c=>c.text))).toEqual([['Page 1 of 2'],['Page 2 of 2'],['Page 1 of 1']]);
+ expect(runs[1]![0]!.bounds).toEqual(runs[0]![0]!.bounds);
+ counter.props.textAlign='left';
+ delete counter.props.pageFieldLayout;
+ expect(validateTemplate(t)).toMatchObject({ok:false,issues:[expect.objectContaining({path:'sections[0].header.nodes.a.children'})]});
+});

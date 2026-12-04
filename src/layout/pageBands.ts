@@ -1,7 +1,7 @@
 import {measureRule,ruleBorder} from './line.js';
 import {strokePaintProps} from '../composition/strokeStyle.js';
 import {measurePageFieldText,type RelativePageField} from './measurePageFieldText.js';
-import type {ResolvedBand,TextStyle} from '../composition/resolvedDocument.js';
+import type {ResolvedBand,TextBlock,TextStyle} from '../composition/resolvedDocument.js';
 import {toPt} from '../composition/resolvedDocument.js';
 import type {BandMode} from '../template/types.js';
 import type {GlyphRun,DrawImage} from '../pdf/drawContract.js';
@@ -19,6 +19,12 @@ export function selectPageBands(modes:{headerMode?:BandMode;footerMode?:BandMode
 export async function measurePageBand(b:ResolvedBand,styles:Record<string,TextStyle>,widthPt:number,runtime:TextRuntime,images:PdfImageMetadata,pageHeightPt=842):Promise<MeasuredBand>{
  const out:MeasuredBand={fills:[],borders:[],heightPt:0,commands:[],images:[],pageFields:[],pageTexts:[],numberBlocks:new Set()};let serial=0;
  const contentDocument={nodes:b.nodes,styles,sourceMap:b.sourceMap} as ResolvedDocument;
+ function emitCompactPageText(node:TextBlock,xPt:number,yPt:number,widthPt:number):number{
+  const style=styles[node.props.textStyleId]!;
+  out.numberBlocks.add(node.id);
+  out.pageTexts.push({node,style,xPt,yPt,widthPt});
+  return style.lineHeightPt;
+ }
  function emitImage(nodeId:string,resourceId:string,align:string|undefined,fw:number,fh:number,x:number,y:number,width:number){
   const image=Object.hasOwn(images,resourceId)?images[resourceId]:undefined;
   if(!image)return;
@@ -47,6 +53,11 @@ export async function measurePageBand(b:ResolvedBand,styles:Record<string,TextSt
     if(box)box.bottom=bottom;
     else outlines.set(node.id,{left:left+.25,right:left+available-.25,top:y+.25,bottom});
    }
+   if(node?.type==='text-block'&&node.props.pageFieldLayout==='compact'){
+    const inset=node.props.outline?2:0;
+    emitCompactPageText(node,left+inset,y,available-2*inset);
+    return;
+   }
    const run=item.line.run;
    if(run)out.commands.push({...run,id:`band-run-${serial++}`,bounds:{...run.bounds,xPt:left+run.bounds.xPt,yPt:y}});
   }else if(item.kind==='rule'){
@@ -65,7 +76,7 @@ export async function measurePageBand(b:ResolvedBand,styles:Record<string,TextSt
    const inset=m.stroke.style==='dotted'?m.stroke.widthPt/2:0;if(inset&&m.width<=inset*2)throw new LayoutError(id,'Stroke exceeds page band line width');
    out.borders.push({nodeId:id,x1Pt:x+m.offset+inset,x2Pt:x+m.offset+m.width-inset,y1Pt:at+m.before+m.thickness/2,y2Pt:at+m.before+m.thickness/2,...strokePaintProps(m.stroke)});
   }at+=m.height;}
-  else if(n.type==='text-block'&&n.props.pageFieldLayout==='compact'){out.numberBlocks.add(n.id);const style=styles[n.props.textStyleId]!;out.pageTexts.push({node:n,style,xPt:x,yPt:at,widthPt:width});at+=style.lineHeightPt;}
+  else if(n.type==='text-block'&&n.props.pageFieldLayout==='compact'){at+=emitCompactPageText(n,x,at,width);}
   else if(n.type==='text-block'&&n.children.some(c=>c.type==='system-page-field')){out.numberBlocks.add(n.id);const m=await measurePageFieldText(n,styles[n.props.textStyleId]!,width,runtime);for(const run of m.commands)out.commands.push({...run,id:`band-run-${serial++}`,bounds:{...run.bounds,xPt:x+run.bounds.xPt,yPt:at+run.bounds.yPt}});for(const slot of m.slots)out.pageFields.push({...slot,xPt:x+slot.xPt,yPt:at+slot.yPt});at+=m.heightPt;}
   else if(n.type==='text-block'){for(const line of await measureText(n,styles[n.props.textStyleId]!,width,runtime)){if(line.run)out.commands.push({...line.run,id:`band-run-${serial++}`,bounds:{...line.run.bounds,xPt:x+line.run.bounds.xPt+(n.props.textAlign==='center'?(width-(line.occupiedWidthPt??0))/2:n.props.textAlign==='right'?width-(line.occupiedWidthPt??0):0),yPt:at}});at+=line.heightPt;}}
   else if(n.type==='frame'){
