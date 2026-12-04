@@ -4,7 +4,7 @@ import {continuationBand,hasBandTables} from '../template/pageBands.js';
 import { required } from './types.js';
 import { deriveHeaderSpace, deriveFooterSpace } from './geometry-policy.js';
 import { headerSpaceEligibility } from './header-space.js';
-import { Header, Footer, Paragraph, PageBreak, TableOfContents, Bookmark, SectionType, PageOrientation, Run, docPropertiesUniqueNumericId, type ISectionOptions, type FileChild } from 'docx';
+import { Header, Footer, Paragraph, PageBreak, Table, TableOfContents, Bookmark, SectionType, PageOrientation, Run, docPropertiesUniqueNumericId, type ISectionOptions, type FileChild } from 'docx';
 import { fail, type ExportIntent } from './types.js';
 import { columnGrid, toPoints, toTwips } from './units.js';
 import { buildBodyFlow, structuralParagraph } from './tables.js';
@@ -206,6 +206,11 @@ export function buildSections(intent: ExportIntent) {
         const [portraitWidth,portraitHeight]=paperSizePt({...page,orientation:'portrait'});
         sections.push({ properties: { type: SectionType.NEXT_PAGE, titlePage: true, page: { size: { width:Math.round(portraitWidth*20), height:Math.round(portraitHeight*20), orientation: page.orientation === 'portrait' ? PageOrientation.PORTRAIT : PageOrientation.LANDSCAPE }, margin, ...(s.bodySideBorders?{borders:{pageBorders:{offsetFrom:'text' as const},pageBorderLeft:bodyBorder,pageBorderRight:bodyBorder}}:{}), pageNumbers: startAt === undefined ? {} : { start: startAt } } }, headers: groups.header, footers: groups.footer, children });
         receipts.push({ sectionId: s.sectionId, role: s.role, sourceKind: s.sourceKind, numbering: { ...numbering, visibility: hideNumbers ? 'hide' : 'show', nativeStart: startAt }, header: bandReceipt.header, footer: bandReceipt.footer, sourceMarginTwips: sourceMargin, reservedMarginTwips: margin, nativeMarginTwips: { ...margin }, estimatedMaximumMarginTwips: { ...estimated }, capacityByPageType, maximumBandReservation: !dynamicHeader&&!dynamicFooter, bodyHeightBasis: 'minimum-estimated-page-type', bodyHeightPt: bodyHeight, structuralScopeParagraphs: hasScopedToc ? 2 : 0, tableSpaces: flow.receipt.tableSpaces, tableSeparators: flow.receipt.tableSeparators, wordPaginationVerified: false });
+    }
+    const finalSection = sections.at(-1);
+    if (finalSection?.children.at(-1) instanceof Table) {
+        // Word supplies its own normally sized end paragraph after a terminal table.
+        sections[sections.length - 1] = { ...finalSection, children: [...finalSection.children, structuralParagraph()] };
     }
     return { sections, receipts, omittedSections, footnotes,endingAreas,anchors: [...anchors].map(([source]) => ({ source, name: bookmarkName('a', source) })), leadingExcluded, imageReferences };
 }

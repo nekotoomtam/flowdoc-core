@@ -1,10 +1,12 @@
 import {nativeRule} from './native-rule.js';
 import { required } from './types.js';
 import {resolveTableStroke,legacyTableStrokeGeometry} from '../composition/strokeStyle.js';
+import {frameBox} from '../composition/frame.js';
+import type {FrameBlock} from '../composition/resolvedDocument.js';
 import {nativeStroke} from './borders.js';
 import { toPoints } from './units.js';
 import { deriveTableSpace, type TableSpaceDecision } from './geometry-policy.js';
-import { Table, TableRow, TableCell, Paragraph, WidthType, TableLayoutType, BorderStyle, VerticalMergeType, LineRuleType, type FileChild, type Run } from 'docx';
+import { Table, TableRow, TableCell, Paragraph, WidthType, TableLayoutType, BorderStyle, VerticalMergeType, LineRuleType, HeightRule, type FileChild, type Run } from 'docx';
 import { capture, fail, type ExportIntent, type Result } from './types.js';
 import { requireGenuineIntent } from './profile.js';
 import { deriveReadingPlan, type ReadingPlan } from './groups.js';
@@ -49,6 +51,25 @@ const take = <T>(r: Result<T>): T => { if (!r.ok) {
     fail(e.code, e.path ?? 'nodes', e.message);
 } return r.value; };
 export function structuralParagraph(afterTwips = 0,beforeTwips = 0) { return new Paragraph({ run: { size: 2, sizeComplexScript: 2, bold: false, italics: false }, spacing: { before: beforeTwips, after: afterTwips, line: 20, lineRule: LineRuleType.EXACT } }); }
+export function nativeFrame(intent:ExportIntent,node:FrameBlock,availableWidth:number,scope:string,navigation?:NavigationContext){
+ const box=frameBox(node,availableWidth);
+ if(!box.fits)fail('DOCX_GEOMETRY_UNREPRESENTABLE',scope+'.'+node.id,'Frame exceeds available width or fixed height',node.id);
+ const twips=(pt:number)=>Math.round(pt*20);
+ const width={type:WidthType.DXA,size:twips(box.width)};
+ const edge=nativeStroke(box.stroke);
+ const borders={top:edge,right:edge,bottom:edge,left:edge};
+ const paragraphs=node.childIds.map(id=>take(buildTextParagraph(intent,id,{scope,...(navigation?{navigation}:{})})).paragraph);
+ const cell=new TableCell({
+  width,borders,children:paragraphs.length?paragraphs:[structuralParagraph()],
+  margins:{top:twips(box.top),right:twips(box.right),bottom:twips(box.bottom),left:twips(box.left)},
+ });
+ // Word adds the cell's vertical margins to its row height.
+ const height=twips(box.fixedHeight??box.minHeight)-twips(box.top)-twips(box.bottom);
+ const row=new TableRow({children:[cell],cantSplit:true,height:{
+  value:Math.max(height,1),rule:box.fixedHeight===undefined?HeightRule.ATLEAST:HeightRule.EXACT,
+ }});
+ return new Table({width,borders,rows:[row],columnWidths:[width.size],layout:TableLayoutType.FIXED});
+}
 function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKeep = false, navigation?: NavigationContext, protectedFlow = false,offsets?:{before:number;after:number}) {
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
@@ -177,7 +198,8 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                 if (!pos || pos.col !== col)
                     fail('DOCX_INPUT_INVALID', 'nodes.' + nodeId, 'Invalid verified cell placement');
                 const c = nodes[pos.id], space=required(spacePolicy.cells.find(cell=>cell.nodeId===pos.id),'table.cell.space');
-                const continuation = pos.row !== row, children: Paragraph[] = [];
+                const continuation = pos.row !== row, children: (Paragraph|Table)[] = [];
+                let framed=false;
                 if (!continuation)
                     for (const child of c.childIds) {
                         const offsets={before:child===c.childIds[0]?space.paragraphBeforeTwips:0,after:child===c.childIds.at(-1)?space.paragraphAfterTwips:0};
@@ -190,6 +212,11 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                             children.push(nativeRule(nodes[child],width).paragraph);
                         }else if (nodes[child].type === 'image')
                             children.push(take(buildImageParagraph(intent,child,scope,inBand&&bandCellOffsets?offsets:undefined)).paragraph);
+                        else if(nodes[child].type==='frame'&&inBand){
+                            const width=(grid.slice(col,col+pos.span).reduce((sum,n)=>sum+n,0)-space.nativeLeftTwips-space.nativeRightTwips)/20;
+                            children.push(nativeFrame(intent,nodes[child],width,scope,navigation),structuralParagraph());
+                            framed=true;
+                        }
                         else
                             fail('DOCX_CAPABILITY_UNSUPPORTED', 'nodes.' + child, 'Unsupported cell content');
                     }
@@ -200,16 +227,19 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                     structuralEmptyParagraphs++;
                 }
                 const fill = c.props.fillColor ?? (pos.row < n.props.headerRowCount ? n.props.headerFillColor : undefined);
-                if(firstCellRun&&row===0&&col===0)
-                    children[0]!.addRunToFront(firstCellRun(space.nativeTopTwips));
-                if(compound&&col===0){if(children.length!==1)fail('DOCX_CAPABILITY_UNSUPPORTED','nodes.'+nodeId,'B DOCX rows require one native paragraph per cell');for(const run of compound.draw(row))children[0]!.addRunToFront(run);}
+                if(firstCellRun&&row===0&&col===0){
+                    const first=children[0];
+                    if(first instanceof Paragraph)first.addRunToFront(firstCellRun(space.nativeTopTwips));
+                    else{const anchor=structuralParagraph();anchor.addRunToFront(firstCellRun(space.nativeTopTwips));children.unshift(anchor);}
+                }
+                if(compound&&col===0){const first=children[0];if(children.length!==1||!(first instanceof Paragraph))fail('DOCX_CAPABILITY_UNSUPPORTED','nodes.'+nodeId,'B DOCX rows require one native paragraph per cell');for(const run of compound.draw(row))first.addRunToFront(run);}
                 // Make the perimeter explicit on each physical cell. A native
                 // vertical merge has no horizontal edge between its members.
                 const noBorder = { style: BorderStyle.NONE, size: 0, color: border.color };
                 const topBorder=row===0?sides.top:row===n.props.headerRowCount?sides.headerBottom:sides.insideHorizontal;
                 const bottomBorder=row===n.rowIds.length-1?sides.bottom:row===n.props.headerRowCount-1?sides.headerBottom:sides.insideHorizontal;
                 const cellBorders = { ...(inheritOpenBodyEdges && row > n.props.headerRowCount ? {} : { top: continuation ? noBorder : topBorder }), ...(inheritOpenBodyEdges && row >= n.props.headerRowCount && row < n.rowIds.length - 1 ? {} : { bottom: row < pos.row + pos.rowSpan - 1 ? noBorder : bottomBorder }), left: col===0?sides.left:sides.insideVertical, right: col+pos.span===grid.length?sides.right:sides.insideVertical };
-                cells.push(new TableCell({ children, borders: cellBorders, width: { type: WidthType.DXA, size: grid.slice(col, col + pos.span).reduce((a, b) => a + b, 0) }, ...(pos.span > 1 ? { columnSpan: pos.span } : {}), ...(pos.rowSpan > 1 ? { verticalMerge: continuation ? VerticalMergeType.CONTINUE : VerticalMergeType.RESTART } : {}), margins: { top: space.nativeTopTwips, right: space.nativeRightTwips, bottom: space.nativeBottomTwips, left: space.nativeLeftTwips }, ...(fill ? { shading: { fill } } : {}) }));
+                cells.push(new TableCell({ children, borders: cellBorders, width: { type: WidthType.DXA, size: grid.slice(col, col + pos.span).reduce((a, b) => a + b, 0) }, ...(pos.span > 1 ? { columnSpan: pos.span } : {}), ...(pos.rowSpan > 1 ? { verticalMerge: continuation ? VerticalMergeType.CONTINUE : VerticalMergeType.RESTART } : {}), margins: { top: space.nativeTopTwips+(framed?space.paragraphBeforeTwips:0), right: space.nativeRightTwips, bottom: space.nativeBottomTwips+(framed?space.paragraphAfterTwips:0), left: space.nativeLeftTwips }, ...(fill ? { shading: { fill } } : {}) }));
                 col += pos.span;
             }
             rows.push(new TableRow({ children: cells, tableHeader: n.props.repeatHeaderRows && row < n.props.headerRowCount, cantSplit: inBand||!nodes[rid].props.allowBreak, keepNext: plan?.keptRows[nodeId]?.includes(rid) ?? false }));

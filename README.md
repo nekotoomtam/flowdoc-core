@@ -1,6 +1,6 @@
 # FlowDoc Core
 
-The Core package version on the default branch is `0.6.0`.
+The Core package version on the default branch is `0.6.1`.
 
 The Oracle Lab baseline adds numeric Section formulas and lookups, static
 page-band tables, per-instance page totals and native Word table pagination.
@@ -67,6 +67,11 @@ output. See [template guide](docs/template-guide.md#docx-development-output-in-0
 for the two layout paths, API/receipts, budgets and verification limits. This
 version is a development integration; release, installation and Service pinning
 are separate steps.
+
+The development source supports fixed and content-sized frames in page bands,
+including in a band column or as the sole child of a band table cell.
+PDF and DOCX use the same frame dimensions, padding and stroke. The template
+guide describes placement and sizing limits.
 
 The 0.5.0 candidate additionally maps group-label cells to native vertical
 merges, adapts fractional font sizes in a DOCX-only snapshot and preserves
@@ -353,9 +358,12 @@ All root nodes need sourceMap entries. Input is copied before asynchronous work.
 
 Adjacent text leaves form a paragraph; CRLF/CR becomes LF. Explicit newlines and
 empty TextBlocks consume line height. ICU boundaries determine wrapping; a long
-unbreakable segment uses measured whole graphemes. Text ink must fit the configured
-width and line height or generation fails. The overflowing whole line moves to
-the next page. No font fallback or clipping is used to hide unsupported content.
+unbreakable segment uses measured whole graphemes. After a required split
+within a continuous Thai letter-and-mark sequence, Core continues measuring
+whole graphemes through that sequence. Browser Preview reuses recent measured
+widths in a bounded cache. Text ink must fit the configured width and line
+height or generation fails. The overflowing whole line moves to the next page.
+No font fallback or clipping is used to hide unsupported content.
 
 Each generation uses a separate temporary directory and cleans it on success or
 failure. Child processes have a 30-second timeout and 16-MiB output cap; exceeding

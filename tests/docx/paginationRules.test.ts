@@ -62,7 +62,23 @@ describe('DOCX B1 source-only Section break requests',()=>{
  it('drops leading/trailing requests and coalesces interior repeated requests',async()=>{const t=breaktemplate();breaksection(t,1,['br0','br1','A','br2','br3','B','br4','br5']);const {xml}=await breakexported(t);expect(breaks(xml)).toBe(1);expect(count(xml)).toBe(2);});
  it('does not move break state across Sections or remove intentional blank Sections',async()=>{const t=breaktemplate();breaksection(t,1,['A','br1']);breaksection(t,2,[],true);breaksection(t,3,[],true);breaksection(t,4,['br2','B']);const {xml}=await breakexported(t);expect(breaks(xml)).toBe(0);expect((xml.match(/<w:sectPr>/g)??[]).length).toBe(4);});
  it.each(['empty','lf','fixed'])('keeps %s text roots layout-bearing before a retained break',async mode=>{const t=breaktemplate(),s=breaksection(t,1,['br0','space','br1','B']),n=s.source.fragment.nodes.space;n.children=mode==='lf'?[{id:'lf',type:'text',text:'\n'}]:[];if(mode==='fixed')Object.assign(n.props,{heightMode:'fixed',height:pt(40),verticalAlign:'top'});const {xml}=await breakexported(t);expect(breaks(xml)).toBe(1);expect(count(xml)).toBe(mode==='fixed'?1:2);});
- it('retains one break before a table without changing table topology or row rules',async()=>{const t=breaktemplate(),s=breaksection(t,1,['A','br1','br2','table','br3']);const n=s.source.fragment.nodes;n.table={id:'table',type:'table',props:{headerRowCount:0,repeatHeaderRows:false},columns:[{width:pt(200)}],rowIds:['row']};n.row={id:'row',type:'table-row',props:{allowBreak:false},cellIds:['cell']};n.cell={id:'cell',type:'table-cell',props:{columnIndex:0},childIds:['cell-text']};n['cell-text']={id:'cell-text',type:'text-block',role:{role:'paragraph'},props:{textStyleId:'body'},children:[{id:'leaf',type:'text',text:'CELL'}]};const {xml}=await breakexported(t);expect(breaks(xml)).toBe(1);expect((xml.match(/<w:tbl>/g)??[]).length).toBe(1);expect(xml).toContain('<w:cantSplit/>');expect(xml).toContain('>CELL</w:t>');});
+ it('retains the table and ends it with a compact Word paragraph',async()=>{
+  const t=breaktemplate(),s=breaksection(t,1,['A','br1','br2','table','br3']),n=s.source.fragment.nodes;
+  n.table={id:'table',type:'table',props:{headerRowCount:0,repeatHeaderRows:false},columns:[{width:pt(200)}],rowIds:['row']};
+  n.row={id:'row',type:'table-row',props:{allowBreak:false},cellIds:['cell']};
+  n.cell={id:'cell',type:'table-cell',props:{columnIndex:0},childIds:['cell-text']};
+  n['cell-text']={id:'cell-text',type:'text-block',role:{role:'paragraph'},props:{textStyleId:'body'},children:[{id:'leaf',type:'text',text:'CELL'}]};
+  const {xml}=await breakexported(t);
+  expect(breaks(xml)).toBe(1);
+  expect((xml.match(/<w:tbl>/g)??[]).length).toBe(1);
+  expect(xml).toContain('<w:cantSplit/>');
+  expect(xml).toContain('>CELL</w:t>');
+  const tail=xml.slice(xml.lastIndexOf('</w:tbl>')+'</w:tbl>'.length,xml.lastIndexOf('<w:sectPr>'));
+  expect(tail).toMatch(/^<w:p><w:pPr>.*<\/w:p>$/);
+  expect(tail).toContain('<w:spacing w:after="0" w:before="0" w:line="20" w:lineRule="exact"/>');
+  expect(tail).toContain('<w:sz w:val="2"/>');
+  expect(tail).not.toContain('<w:t>');
+ });
  it('omits an empty scoped TOC and the now-trailing source break',async()=>{const t=breaktemplate(),s=breaksection(t,1,['A','br1','br2','toc','br3']);s.source.fragment.nodes.toc={id:'toc',type:'table-of-contents',props:{textStyleId:'body',scope:{kind:'section'}}};breaksection(t,2,['B']);const {xml}=await breakexported(t);expect(breaks(xml)).toBe(0);expect(xml).not.toContain('TOC');expect(xml).not.toContain('w:bookmarkStart');expect((xml.match(/<w:sectPr>/g)??[]).length).toBe(2);});
 });
 

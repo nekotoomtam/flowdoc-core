@@ -1,5 +1,6 @@
 import {resolveInlineStyle} from '../composition/resolveInlineStyle.js';
 import {isPaperSize,paperSizePt} from '../composition/paperSize.js';
+import {frameBox} from '../composition/frame.js';
 import { required } from './types.js';
 import {lineStrokeErrors,tableStrokeErrors} from '../composition/strokeStyle.js';
 import {validEndingArea} from '../composition/endingArea.js';
@@ -330,7 +331,13 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(/^[0-9a-fA-F]{6}$/.test(p.fillColor), at + '.props.fillColor', 'Invalid RGB');
                 idList(n.childIds, at + '.childIds');
                 for (const cid of n.childIds)
-                    visit(cid, ['text-block', 'image', 'line'], available, true);
+                    visit(cid, band && n.childIds.length === 1 ? ['text-block', 'image', 'line', 'frame'] : ['text-block', 'image', 'line'], available, true);
+            }
+            else if (n.type === 'frame' && band) {
+                const box=frameBox(n,available);
+                requireValue(box.fits,at+'.props','Frame exceeds available width or fixed height');
+                for(const cid of n.childIds)
+                    visit(cid,['text-block'],box.innerWidth,true);
             }
             else if (n.type === 'columns' && band) {
                 keys(n, ['id', 'type', 'props', 'columns'], at);
@@ -344,7 +351,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(Number.isFinite(c.weight) && c.weight > 0, at + '.columns', 'Invalid band weight');
                     idList(c.childIds, at + '.columns.childIds');
                     for (const cid of c.childIds)
-                        visit(cid, ['text-block', 'image', 'line', 'columns'], usable * c.weight / total);
+                        visit(cid, ['text-block', 'image', 'line', 'columns', 'frame'], usable * c.weight / total);
                 }
             }
             else

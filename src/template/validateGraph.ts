@@ -1,5 +1,5 @@
 import {validateRowGroups} from './rowGroups.js';
-import {lineStrokeErrors,tableStrokeErrors} from '../composition/strokeStyle.js';
+import {lineStrokeErrors,portableStrokeWidth,tableStrokeErrors} from '../composition/strokeStyle.js';
 import {toPt} from '../composition/resolvedDocument.js';
 import {MAX_CONTENTS_LEVEL,contentsTitle} from '../composition/contents.js';
 import {validateLink} from '../composition/linkContract.js';
@@ -136,7 +136,21 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
     if(!ctx.cellContent||!object(padding)||!keys(padding,['top','right','bottom','left']))fail(p+'.props.padding');
     else for(const [side,v] of Object.entries(padding))if(!object(v)||!keys(v,['value','unit'])||!['pt','mm'].includes(v.unit)||typeof v.value!=='number'||!Number.isFinite(v.value)||v.value<0||!Number.isFinite(toPt(v as any)))fail(p+'.props.padding.'+side);
    }
-   children=refs(n.childIds,p+'.childIds');for(const cid of children)if(!own(nodes,cid)||!['text-block',...(ctx.cellContent?['image','line']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[cid]?.type))fail(p+'.childIds');
+   children=refs(n.childIds,p+'.childIds');for(const cid of children)if(!own(nodes,cid)||!['text-block',...(ctx.cellContent?['image','line']:[]),...(ctx.areas&&!ctx.resolved?['area']:[]),...(ctx.bandText&&children.length===1?['frame']:[])].includes(nodes[cid]?.type))fail(p+'.childIds');
+  }else if(n.type==='frame'){
+   const props=n.props;
+   if(!ctx.bandText||!keys(n,['id','type','props','childIds'])||!object(props)||!keys(props,['width','height','minHeight','padding','border'])){fail(p);continue;}
+   children=refs(n.childIds,p+'.childIds');
+   if(children.some(cid=>!own(nodes,cid)||nodes[cid]?.type!=='text-block')||
+      (children.length===0)!==own(props,'height')||(own(props,'height')&&own(props,'minHeight')))fail(p+'.childIds');
+   const length=(v:unknown,minimum:number)=>object(v)&&keys(v,['unit','value'])&&['pt','mm'].includes(v.unit)&&
+    typeof v.value==='number'&&Number.isFinite(toPt(v as any))&&v.value>=minimum;
+   for(const key of ['width','height','minHeight'])if(own(props,key)&&(!length(props[key],0)||props[key].value===0))fail(p+'.props.'+key);
+   if(own(props,'padding')&&(!object(props.padding)||!keys(props.padding,['top','right','bottom','left'])||
+      Object.values(props.padding).some(value=>!length(value,0))))fail(p+'.props.padding');
+   if(own(props,'border')&&(!object(props.border)||!keys(props.border,['width','color'])||
+      (own(props.border,'width')&&!portableStrokeWidth(props.border.width,'single'))||
+      (own(props.border,'color')&&(typeof props.border.color!=='string'||!/^[0-9a-fA-F]{6}$/.test(props.border.color)))))fail(p+'.props.border');
   }else fail(p+'.type');
   edges.set(id,children);
   for(const cid of children){if(!own(nodes,cid))fail(p+'.references');parents.set(cid,(parents.get(cid)??0)+1);}
@@ -156,7 +170,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
  if(ctx.contents){const tocs=Object.values(nodes).filter(n=>n?.type==='table-of-contents');if(!ctx.scopedContents&&tocs.length>1)fail(path+'.contents');else if(ctx.scopedContents&&!ctx.resolved)for(const kind of ['section','document'])if(tocs.filter(n=>n.props?.scope?.kind===kind).length>1)fail(path+'.contents');}
  currentNode=undefined;
  const roots=refs(input.rootIds,path+'.rootIds');if(!roots.length&&!ctx.allowEmptyRoots)fail(path+'.rootIds');
- for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
+ for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.bandText?['frame']:[]),...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
  for(const id of Object.keys(nodes))if(parents.get(id)!==1)fail(path+'.nodes.'+id+'.parent',id);
  const active=new Set<string>(),visited=new Set<string>();
  const visit=(root:string)=>{

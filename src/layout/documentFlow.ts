@@ -176,6 +176,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                         if(border)(current.borders??=[]).push(border);
                         return;
                     }
+                    if(item.kind==='frame')throw new LayoutError(item.nodeId,'Frame requires a page band cell');
                     const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : undefined;
                     if (!image)
                         return;

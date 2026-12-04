@@ -6,8 +6,8 @@ import { toPoints, toTwips, columnGrid } from './units.js';
 import { buildTextParagraph } from './text.js';
 import { buildImageParagraph } from './images.js';
 import { textEnvelope } from './font-envelope.js';
-import { buildTable,structuralParagraph } from './tables.js';
-import {bandTableEnvelope} from './bandTableEnvelope.js';
+import { buildTable,nativeFrame,structuralParagraph } from './tables.js';
+import {bandTableEnvelope,frameEnvelope} from './bandTableEnvelope.js';
 import type { NavigationContext } from './fields.js';
 const take = (r: any) => { if (!r.ok)
     fail(r.issues[0].code, r.issues[0].path, r.issues[0].message); return r.value; };
@@ -61,6 +61,15 @@ export function buildBand(intent: ExportIntent, band: any, scope: string, page: 
                 imageReferences+=measured.imageReferences;
                 children.push(take(buildTable(intent,id,{...ctx,inBand:true},undefined,scope,options.bandCellOffsets,
                     id===band.rootIds[0]?options.firstTableCellRun:undefined)).table);
+                if(id!==ids.at(-1)){
+                    children.push(structuralParagraph());
+                    height+=1;
+                    overhead+=1;
+                }
+            }
+            else if(n.type==='frame'){
+                children.push(nativeFrame(intent,n,available,scope,{...ctx,inBand:true}));
+                height+=frameEnvelope(intent,scope,n,available);
                 if(id!==ids.at(-1)){
                     children.push(structuralParagraph());
                     height+=1;

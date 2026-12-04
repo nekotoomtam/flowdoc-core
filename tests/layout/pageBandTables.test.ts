@@ -28,6 +28,84 @@ function fixture(){
 function take<T>(result:{ok:true;value:T}|{ok:false;issues:unknown}):T{
  if(!result.ok)throw Error(JSON.stringify(result.issues));return result.value;
 }
+it('places fixed and content-sizing Frames in page band cells from one definition',async()=>{
+ const t=fixture(),n=t.sections[0].header.fragment.nodes;
+ const pt=(value:number)=>({value,unit:'pt'});
+ n.right.childIds=['checkbox'];
+ n.checkbox={id:'checkbox',type:'frame',props:{width:pt(21),height:pt(15)},childIds:[]};
+ n.merged.childIds=['recipient'];
+ n.recipient={id:'recipient',type:'frame',props:{minHeight:pt(36),padding:{left:pt(4)}},childIds:['label']};
+ const validated=take(validateTemplate(t));
+ function bound(name:string){
+  return take(composeDocument(validated,take(prepareGeneration(validated,{docKey:t.docKey,sections:[{sectionKey:'A',instanceKey:'bill',data:{name}}]}))));
+ }
+ const extent=(borders:NonNullable<Awaited<ReturnType<typeof documentFlow>>['pages'][number]['borders']>,id:string)=>{
+  const edges=borders.filter(edge=>edge.nodeId.endsWith('~'+id));
+  expect(edges).toHaveLength(4);
+  return [
+   Math.max(...edges.map(edge=>edge.x2Pt))-Math.min(...edges.map(edge=>edge.x1Pt))+edges[0]!.widthPt,
+   Math.max(...edges.map(edge=>edge.y2Pt))-Math.min(...edges.map(edge=>edge.y1Pt))+edges[0]!.widthPt,
+  ].map(value=>Number(value.toFixed(6)));
+ };
+ const short=bound('A');
+ const [small]=(await documentFlow(short,fakeRuntime)).pages;
+ const [large]=(await documentFlow(bound('RECIPIENT '.repeat(31)),fakeRuntime)).pages;
+ expect(extent(small!.borders!,'checkbox')).toEqual([21,15]);
+ expect(extent(large!.borders!,'checkbox')).toEqual([21,15]);
+ expect(extent(small!.borders!,'recipient')[1]).toBe(36);
+ expect(extent(large!.borders!,'recipient')[1]).toBeGreaterThan(36);
+ const engine=take(await createDocxEngine(fonts())),sink=staged();
+ take(await engine.generateDocxTo(short,noImages,sink.output,{textLayout:'native'}));
+ const zip=await JSZip.loadAsync(Buffer.concat(sink.chunks));
+ const header=await zip.file('word/header1.xml')!.async('string');
+ expect(header.match(/<w:tbl>/g)).toHaveLength(3);
+ expect(header).toContain('<w:trHeight w:val="280" w:hRule="exact"/>');
+ expect(header).toContain('<w:trHeight w:val="700" w:hRule="atLeast"/>');
+ expect([...header.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map(match=>match[1]).join('')).toBe('header A');
+ n.checkbox.props.height=undefined;
+ expect(validateTemplate(t).ok).toBe(false);
+});
+it('places Frames directly in band Columns and advances past the tallest column',async()=>{
+ const t=fixture(),s=t.sections[0],f=s.header.fragment;
+ const pt=(value:number)=>({value,unit:'pt'});
+ delete s.footer;
+ f.rootIds=['columns','after'];
+ f.nodes={
+  columns:{id:'columns',type:'columns',props:{gap:pt(10)},columns:[
+   {weight:2,childIds:['recipient']},{weight:1,childIds:['checkbox','conditions']},
+  ]},
+  recipient:{id:'recipient',type:'frame',props:{minHeight:pt(36)},childIds:['label']},
+  checkbox:{id:'checkbox',type:'frame',props:{width:pt(21),height:pt(15)},childIds:[]},
+  label:f.nodes.label,
+  conditions:{id:'conditions',type:'text-block',role:{role:'paragraph'},props:{textStyleId:'body'},children:[{id:'conditions-text',type:'text',text:'Terms'}]},
+  after:{id:'after',type:'text-block',role:{role:'paragraph'},props:{textStyleId:'body'},children:[{id:'after-text',type:'text',text:'After columns'}]},
+ };
+ const v=take(validateTemplate(t));
+ const compose=(name:string)=>take(composeDocument(v,take(prepareGeneration(v,{docKey:t.docKey,sections:[{sectionKey:'A',instanceKey:'bill',data:{name}}]}))));
+ const short=compose('A');
+ const small=(await documentFlow(short,fakeRuntime)).pages[0]!;
+ const large=(await documentFlow(compose('RECIPIENT '.repeat(26)),fakeRuntime)).pages[0]!;
+ const edges=(page:typeof small,id:string)=>page.borders!.filter(line=>line.nodeId.endsWith('~'+id));
+ const ink=(page:typeof small,text:string)=>page.commands.find(run=>run.text===text)!.bounds;
+ expect(edges(small,'checkbox')).toHaveLength(4);
+ expect(edges(large,'checkbox')).toEqual(edges(small,'checkbox'));
+ expect(edges(small,'recipient')).toHaveLength(4);
+ const bottom=(page:typeof small)=>Math.max(...edges(page,'recipient').map(edge=>edge.y2Pt));
+ expect(bottom(large)).toBeGreaterThan(bottom(small));
+ expect(ink(large,'Terms')).toEqual(ink(small,'Terms'));
+ expect(ink(large,'After columns').yPt).toBeGreaterThan(ink(small,'After columns').yPt);
+ expect(ink(large,'After columns').yPt).toBeGreaterThan(bottom(large));
+ const engine=take(await createDocxEngine(fonts())),sink=staged();
+ take(await engine.generateDocxTo(short,noImages,sink.output,{textLayout:'native'}));
+ const header=await (await JSZip.loadAsync(Buffer.concat(sink.chunks))).file('word/header1.xml')!.async('string');
+ expect(header.match(/<w:tbl>/g)).toHaveLength(3);
+ expect(header).toContain('<w:trHeight w:val="280" w:hRule="exact"/>');
+ expect(header).toContain('<w:trHeight w:val="700" w:hRule="atLeast"/>');
+ expect(header).toContain('Terms');
+ f.rootIds=['recipient','columns','after'];
+ f.nodes.columns.columns[0].childIds=[];
+ expect(validateTemplate(t).ok).toBe(false);
+});
 it('extends the first body table column rules to the repeated footer without adding flow content',async()=>{
  const t=fixture(),s=t.sections[0],f=s.source.fragment;
  const width={unit:'pt',value:150};

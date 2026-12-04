@@ -1,10 +1,10 @@
-# FlowDoc Core 0.6.0 template entrypoint
+# FlowDoc Core 0.6.1 template entrypoint
 
 ## Authority Boundary
 
 Owner: flowdoc-core. This file locates this package's implemented contract and runnable examples. Project Control owns the complete cross-repository authoring documentation and release acceptance; this guide does not publish templates or certify visual output.
 
-Package 0.6.0 includes optional
+Package 0.6.1 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
 Ordinary pt rendering is unchanged. See the root README for the exact native
@@ -49,14 +49,29 @@ not caller lookup keys. Prepared schema3 and normalized task/2 pin20; old model
 and snapshot contracts fail admission. Convert old templates offline with their
 matching SDK before validating the result; there is no runtime conversion.
 
-Fixed-height text frames may occur at Section flow roots and top-level Area
-Formats. They fail on overflow without clipping/shrinking, and cannot control
-pages or bands. Cell/repeat frames and nested Areas remain prohibited. TOCs
+Fixed-height text blocks may occur at Section flow roots and top-level Area
+Formats. They fail on overflow without clipping/shrinking. TOCs
 require scope `{kind:"section"}` or `{kind:"document"}`, one per expanded scope.
 Local scope follows the occurrence, not definition ID. Empty scopes add no page;
 an entirely empty body is refused. Number slots are filled from actual target
 numbering in one layout pass. Service/plugin support requires separate acceptance;
 this Core contract does not update installed consumers.
+
+### Frames in page bands
+
+A header or footer accepts a `frame` at the band root, within band `columns`,
+or as the sole child of a band table cell. Empty frames use an explicit
+`height`. Frames with one or more text blocks size to their content and accept
+an optional `minHeight`. Optional `width` defaults to the available width from
+the band, column or cell. The stroke and padding must leave positive space
+for the contents. PDF and DOCX use these source dimensions within the enclosing
+band and its layout constraints.
+
+Core layout uses ICU break opportunities for Thai text. After a required split
+inside a continuous Thai letter-and-mark sequence, it continues that sequence
+by measured grapheme until a separator or the paragraph end. The rule applies
+to Core Preview and PDF, including eligible text inside a band cell. Editable
+Word paragraphs follow Word's native line wrapping.
 
 
 Read [Developer Documentation](../../flowdoc-project-control/docs/developer/authoring/README.md) for definitions, node properties, defaults, binding scopes, tables, contents, page numbering, image sizing and review rules. The [authoring workflow](../../flowdoc-project-control/docs/domains/flowdoc-ai-template-authoring-guide.md) covers draft creation through a complete reviewed PDF. Publish requires explicit user confirmation.
