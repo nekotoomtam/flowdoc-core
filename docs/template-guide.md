@@ -67,6 +67,12 @@ the band, column or cell. The stroke and padding must leave positive space
 for the contents. PDF and DOCX use these source dimensions within the enclosing
 band and its layout constraints.
 
+Core layout uses ICU break opportunities for Thai text. After a required split
+inside a continuous Thai letter-and-mark sequence, it continues that sequence
+by measured grapheme until a separator or the paragraph end. The rule applies
+to Core Preview and PDF, including eligible text inside a band cell. Editable
+Word paragraphs follow Word's native line wrapping.
+
 
 Read [Developer Documentation](../../flowdoc-project-control/docs/developer/authoring/README.md) for definitions, node properties, defaults, binding scopes, tables, contents, page numbering, image sizing and review rules. The [authoring workflow](../../flowdoc-project-control/docs/domains/flowdoc-ai-template-authoring-guide.md) covers draft creation through a complete reviewed PDF. Publish requires explicit user confirmation.
 

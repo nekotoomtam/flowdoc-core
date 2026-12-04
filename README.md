@@ -358,9 +358,12 @@ All root nodes need sourceMap entries. Input is copied before asynchronous work.
 
 Adjacent text leaves form a paragraph; CRLF/CR becomes LF. Explicit newlines and
 empty TextBlocks consume line height. ICU boundaries determine wrapping; a long
-unbreakable segment uses measured whole graphemes. Text ink must fit the configured
-width and line height or generation fails. The overflowing whole line moves to
-the next page. No font fallback or clipping is used to hide unsupported content.
+unbreakable segment uses measured whole graphemes. After a required split
+within a continuous Thai letter-and-mark sequence, Core continues measuring
+whole graphemes through that sequence. Browser Preview reuses recent measured
+widths in a bounded cache. Text ink must fit the configured width and line
+height or generation fails. The overflowing whole line moves to the next page.
+No font fallback or clipping is used to hide unsupported content.
 
 Each generation uses a separate temporary directory and cleans it on success or
 failure. Child processes have a 30-second timeout and 16-MiB output cap; exceeding
