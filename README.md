@@ -68,6 +68,11 @@ for the two layout paths, API/receipts, budgets and verification limits. This
 version is a development integration; release, installation and Service pinning
 are separate steps.
 
+The development source supports fixed and content-sized frames in page bands,
+including in a band column or as the sole child of a band table cell.
+PDF and DOCX use the same frame dimensions, padding and stroke. The template
+guide describes placement and sizing limits.
+
 The 0.5.0 candidate additionally maps group-label cells to native vertical
 merges, adapts fractional font sizes in a DOCX-only snapshot and preserves
 separately named static faces such as Sarabun Light. Bounded fixed page bands
