@@ -13,10 +13,31 @@ type Plan={rows:string[];cuts:TableCut[]};
 export class BrowserLayoutCache {
  private lines=new Map<string,string>();
  private bytes=0;
+ private textWidths=new Map<string,number>();
+ private widthBytes=0;
  private plans=new Map<string,Plan>();
  private planBytes=new Map<string,number>();
  private totalPlanBytes=0;
  readonly stats={measuredBlocks:0,reusedBlocks:0,replayedCuts:0};
+
+ textWidth(font:string,size:number,text:string){
+  if(text.length>1024)return;
+  const key=JSON.stringify([font,size,text]);
+  const width=this.textWidths.get(key);
+  if(width!==undefined){this.textWidths.delete(key);this.textWidths.set(key,width);}
+  return width;
+ }
+
+ rememberTextWidth(font:string,size:number,text:string,width:number){
+  if(text.length>1024)return;
+  const key=JSON.stringify([font,size,text]);
+  if(this.textWidths.delete(key))this.widthBytes-=2*key.length+64;
+  while(this.widthBytes+2*key.length+64>2*1024*1024||this.textWidths.size>=8192){
+   const oldest=this.textWidths.keys().next().value!;
+   this.widthBytes-=2*oldest.length+64;this.textWidths.delete(oldest);
+  }
+  this.textWidths.set(key,width);this.widthBytes+=2*key.length+64;
+ }
 
  async measure(node:TextBlock,style:TextStyle,width:number,fontId:string,compute:()=>Promise<MeasuredLine[]>):Promise<MeasuredLine[]>{
   const key=JSON.stringify([node,style,width,fontId]);

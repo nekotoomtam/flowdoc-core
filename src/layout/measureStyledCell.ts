@@ -2,6 +2,7 @@ import {resolveInlineStyle} from '../composition/resolveInlineStyle.js';
 import {measureText,type MeasuredLine} from './measureText.js';
 import type {ResolvedDocument,TextBlock,TextStyle} from '../composition/resolvedDocument.js';
 import {LayoutError,type TextRuntime} from './textFlow.js';
+import {wrapParagraph} from './wrapParagraph.js';
 
 // Trial scope: body table cells containing static text and string fields.
 export async function measureStyledCell(node:TextBlock,styles:ResolvedDocument['styles'],width:number,runtime:TextRuntime):Promise<MeasuredLine[]> {
@@ -68,26 +69,10 @@ export async function measureStyledCell(node:TextBlock,styles:ResolvedDocument['
  let offset=0;
  for(const paragraph of text.split('\n')){
   if(!paragraph)result.push(await line(offset,offset));
-  const breaks=[...new Set([...(await runtime.breaks(paragraph)),paragraph.length])].sort((a,b)=>a-b);
-  let pos=0;
-  while(pos<paragraph.length){
-   let chosen=pos;
-   for(const boundary of breaks){
-    if(boundary<=pos)continue;
-    if((await line(offset+pos,offset+boundary)).occupiedWidthPt!>width+1e-6)break;
-    chosen=boundary;
-   }
-   if(chosen===pos){
-    for(const g of new Intl.Segmenter('th',{granularity:'grapheme'}).segment(paragraph.slice(pos))){
-     const boundary=pos+g.index+g.segment.length;
-     if((await line(offset+pos,offset+boundary)).occupiedWidthPt!>width+1e-6)break;
-     chosen=boundary;
-    }
-   }
-   if(chosen===pos)throw new LayoutError(node.id,'A whole grapheme cannot fit the content width');
-   result.push(await line(offset+pos,offset+chosen));
-   pos=chosen;
-  }
+  const wrapped=await wrapParagraph(paragraph,await runtime.breaks(paragraph),
+   async(start,end)=>(await line(offset+start,offset+end)).occupiedWidthPt!<=width+1e-6,
+   async(start,end)=>{result.push(await line(offset+start,offset+end));});
+  if(!wrapped)throw new LayoutError(node.id,'A whole grapheme cannot fit the content width');
   offset+=paragraph.length+1;
  }
  return result;

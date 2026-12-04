@@ -14,6 +14,7 @@ export function decodeShape(raw:any,text:string,sizePt:number):ShapedText{
  const scale=sizePt/raw.unitsPerEm;
  const starts:number[]=[...new Set<number>(raw.glyphs.map((g:any)=>g.cluster))].sort((a,b)=>a-b);
  if(starts[0]!==0||starts.some(n=>!offsets.has(n)||n===utf8Bytes))throw Error('Invalid shape cluster');
+ const ends=new Map(starts.map((start,index)=>[start,offsets.get(starts[index+1]??utf8Bytes)!]));
  let cursor=0,left=0,right=0,top=raw.ascent*scale,bottom=-raw.descent*scale;
  const glyphs=raw.glyphs.map((g:any)=>{
   if(!Number.isInteger(g.glyphId)||g.glyphId<=0||g.glyphId>65535||![g.xAdvance,g.yAdvance,g.xOffset,g.yOffset].every(Number.isFinite)||g.yAdvance!==0||g.xAdvance<0)throw Error('Unsupported glyph metrics');
@@ -23,7 +24,7 @@ export function decodeShape(raw:any,text:string,sizePt:number):ShapedText{
    top=Math.max(top,(g.yOffset+g.ink.yMax)*scale);bottom=Math.max(bottom,-(g.yOffset+g.ink.yMin)*scale);
   }
   cursor+=g.xAdvance*scale;
-  return {glyphId:g.glyphId,advancePt:g.xAdvance*scale,offsetXPt:g.xOffset*scale,offsetYPt:g.yOffset*scale,clusterStartOffset:offsets.get(g.cluster)!,clusterEndOffset:offsets.get(starts[starts.indexOf(g.cluster)+1]??utf8Bytes)!};
+  return {glyphId:g.glyphId,advancePt:g.xAdvance*scale,offsetXPt:g.xOffset*scale,offsetYPt:g.yOffset*scale,clusterStartOffset:offsets.get(g.cluster)!,clusterEndOffset:ends.get(g.cluster)!};
  });
  return {glyphs,ascentPt:top,descentPt:bottom,inkLeftPt:left,inkRightPt:right,glyphInkBoundsPt:raw.glyphs.map((g:any)=>g.ink?{left:(g.xOffset+g.ink.xMin)*scale,right:(g.xOffset+g.ink.xMax)*scale}:null)};
 }
