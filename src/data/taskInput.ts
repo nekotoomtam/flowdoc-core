@@ -1,5 +1,5 @@
 import {assemblyKey,instanceSectionId,coverOrder} from './prepareAssembly.js';
-import type {ValidatedTemplate,ObjectSchema,AreaField,ArrayField,StringField,NumberField,ImageField,LinkField} from '../template/types.js';
+import type {ValidatedTemplate,ObjectSchema,AreaField,ArrayField,StringField,NumberField,ImageField} from '../template/types.js';
 import type {Result,Issue} from '../result.js';
 import {ExactLookup, formulaSource, NumericSum, validNumber} from './numericValues.js';
 import {calculateComputedText} from './computedValues.js';
@@ -124,7 +124,7 @@ async function walkTaskInput(template:ValidatedTemplate,input:TaskValue,options:
   if(!validNumber(result))return fail('INVALID_DATA',areaPath);
   return result;
  }
- type Field=StringField|NumberField|ArrayField|ImageField|LinkField|AreaField;
+ type Field=ObjectSchema['fields'][string];
  async function field(f:Field,v:TaskValue|undefined,path:string,sectionId:string|null){
   check();if(f.type==='image'){
    const context={sectionId,pointer:path,assetDefinition:false};if(v&&await v.kind()!=='scalar')await record(v,path,false);if(collecting){if(++collectedPlacements>limits.maxImagePlacements)fail('LIMIT_EXCEEDED',path);await options.images.collect(v,context);return;}

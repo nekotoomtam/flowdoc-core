@@ -30,6 +30,7 @@ export type {PreparedPdfImage,PdfImageResources} from './pdf/imageResources.js';
 
 export type {BoundLink} from './composition/linkContract.js';
 export type {LinkField,ScalarBinding,TemplateLink,TemplateInline} from './template/types.js';
+export type {DateField,DateDisplay} from './template/types.js';
 
 export type {ContentsBlock,ContentsScope} from './composition/resolvedDocument.js';
 
