@@ -57,6 +57,19 @@ an entirely empty body is refused. Number slots are filled from actual target
 numbering in one layout pass. Service/plugin support requires separate acceptance;
 this Core contract does not update installed consumers.
 
+### Date fields
+
+Declare a `date` field in `inputSchema` and bind it with `field-ref`. Submit a
+Gregorian `YYYY-MM-DD` or an ISO timestamp with `Z` or an explicit offset.
+Core stores the calendar day in the prepared snapshot. A timestamp uses the
+field's `timeZone` (an IANA zone or `UTC`), with `Asia/Bangkok` as the default.
+Omit a blank optional date to use the field default when one is defined.
+Supply a value for each required date.
+
+Set `dateDisplay` on the field reference to `iso` for `2026-12-02`, `dmy` for
+`02/12/2026`, or `th-short` for `2 ธ.ค. 2569`. The display setting leaves the
+stored calendar day in Gregorian form.
+
 ### Frames in page bands
 
 A header or footer accepts a `frame` at the band root, within band `columns`,

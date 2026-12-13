@@ -80,6 +80,11 @@ reserve native structural overhead explicitly. These are DOCX adaptations;
 the original input/PDF and release/Service pins are unchanged. See the template
 guide for receipts, native flow behavior and remaining fit limits.
 
+The development package supports model20 `date` fields. Use Gregorian `YYYY-MM-DD`
+or an ISO timestamp with an explicit offset. Core normalizes timestamps to the
+field's `timeZone`, which defaults to `Asia/Bangkok`. See the
+[date field contract](docs/template-guide.md#date-fields) for display and defaults.
+
 ## Internal task input reader
 
 `normalizeTaskInput(template, valueHandle, options)` validates model20
