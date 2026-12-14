@@ -53,7 +53,7 @@ const take = <T>(r: Result<T>): T => { if (!r.ok) {
     const e = required(r.issues[0], 'issues');
     fail(e.code, e.path ?? 'nodes', e.message);
 } return r.value; };
-export function structuralParagraph(afterTwips = 0,beforeTwips = 0) { return new Paragraph({ run: { size: 2, sizeComplexScript: 2, bold: false, italics: false }, spacing: { before: beforeTwips, after: afterTwips, line: 20, lineRule: LineRuleType.EXACT } }); }
+export function structuralParagraph(afterTwips = 0,beforeTwips = 0,lineTwips = 20) { return new Paragraph({ run: { size: 2, sizeComplexScript: 2, bold: false, italics: false }, spacing: { before: beforeTwips, after: afterTwips, line: lineTwips, lineRule: LineRuleType.EXACT } }); }
 export function nativeFrame(intent:ExportIntent,node:FrameBlock,availableWidth:number,scope:string,navigation?:NavigationContext){
  const box=frameBox(node,availableWidth);
  if(!box.fits)fail('DOCX_GEOMETRY_UNREPRESENTABLE',scope+'.'+node.id,'Frame exceeds available width or fixed height',node.id);
@@ -326,7 +326,10 @@ export function buildBodyFlow(intent: ExportIntent, options: {
                     pendingBreak = undefined;
                 }
                 if ((n.type === 'table' || n.type === 'columns') && (previous === 'table' || previous === 'columns')) {
-                    children.push(structuralParagraph());
+                    // Word merges adjacent grids without a paragraph. Column layouts have
+                    // no authored gap here, so use the smallest positive exact line.
+                    const touchesColumns = previous === 'columns' || n.type === 'columns';
+                    children.push(touchesColumns ? structuralParagraph(0, 0, 1) : structuralParagraph());
                     tableSeparators++;
                 }
                 if (n.type === 'columns') {
