@@ -4,7 +4,10 @@ import {resolveTableStroke,legacyTableStrokeGeometry} from '../composition/strok
 import {frameBox} from '../composition/frame.js';
 import type {FrameBlock} from '../composition/resolvedDocument.js';
 import {nativeStroke} from './borders.js';
-import { toPoints } from './units.js';
+import {columnGeometry} from '../composition/columnGeometry.js';
+import {paperSizePt} from '../composition/paperSize.js';
+import type {ColumnsBlock} from '../composition/resolvedDocument.js';
+import { columnGrid, toPoints } from './units.js';
 import { deriveTableSpace, type TableSpaceDecision } from './geometry-policy.js';
 import { Table, TableRow, TableCell, Paragraph, WidthType, TableLayoutType, BorderStyle, VerticalMergeType, LineRuleType, HeightRule, type FileChild, type Run } from 'docx';
 import { capture, fail, type ExportIntent, type Result } from './types.js';
@@ -248,6 +251,37 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         return { table, receipt: { spacePolicy, nodeId, logicalCellIds, continuationCells, structuralEmptyParagraphs, keptRowIds: plan?.keptRows[nodeId] ?? [], groupEdges: plan?.edges.length??0, wordLayoutVerified: false } };
     });
 }
+// OOXML newspaper columns flow from one side into the next. A splittable
+// fixed grid preserves independent stacks in Word without changing the source.
+function bodyColumns(intent:ExportIntent, block:ColumnsBlock, available:number, plan:ReadingPlan, navigation?:NavigationContext) {
+    const geometry=columnGeometry(block,available);
+    if(!geometry)fail('DOCX_GEOMETRY_UNREPRESENTABLE','nodes.'+block.id,'No usable body column width');
+    const parts:{width:number;paragraphs:Paragraph[]}[]=[];
+    for(const [i,c] of block.columns.entries()){
+        const width=geometry.widths[i]!,paragraphs:Paragraph[]=[];
+        if(i && geometry.gap>0)parts.push({width:geometry.gap,paragraphs:[]});
+        for(const id of c.childIds){
+            const child=intent.document.nodes[id]!;
+            if(child.type==='text-block')paragraphs.push(...textParts(intent,id,plan,false,navigation));
+            else if(child.type==='image')paragraphs.push(take(buildImageParagraph(intent,id)).paragraph);
+            else if(child.type==='line')paragraphs.push(nativeRule(child,width).paragraph);
+            else fail('DOCX_CAPABILITY_UNSUPPORTED','nodes.'+id,'Invalid body column child');
+        }
+        parts.push({width,paragraphs});
+    }
+    const grid=columnGrid(parts.map(p=>({unit:'pt',value:p.width})));
+    const cells=parts.map(({paragraphs},i)=>new TableCell({
+        children:paragraphs.length?paragraphs:[structuralParagraph()],
+        margins:{left:0,right:0,top:0,bottom:0},width:{type:WidthType.DXA,size:grid[i]!},
+    }));
+    const edge={style:BorderStyle.NONE,size:0,color:'auto'};
+    return new Table({
+        rows:[new TableRow({children:cells})],columnWidths:grid,layout:TableLayoutType.FIXED,
+        width:{type:WidthType.DXA,size:grid.reduce((a,b)=>a+b,0)},
+        borders:{left:edge,right:edge,top:edge,bottom:edge,insideHorizontal:edge,insideVertical:edge},
+    });
+}
+
 export function buildBodyFlow(intent: ExportIntent, options: {
     bodyHeightPt?:number;
     sectionId?: string;
@@ -291,11 +325,16 @@ export function buildBodyFlow(intent: ExportIntent, options: {
                     previous = 'page-break';
                     pendingBreak = undefined;
                 }
-                if (n.type === 'table') {
-                    if (previous === 'table') {
-                        children.push(structuralParagraph());
-                        tableSeparators++;
-                    }
+                if ((n.type === 'table' || n.type === 'columns') && (previous === 'table' || previous === 'columns')) {
+                    children.push(structuralParagraph());
+                    tableSeparators++;
+                }
+                if (n.type === 'columns') {
+                    const page=section.page;
+                    const available=paperSizePt(page)[0]-toPoints(page.margin.left)-toPoints(page.margin.right);
+                    children.push(bodyColumns(intent,n,available,plan,options.navigation));
+                }
+                else if (n.type === 'table') {
                     const built = take(buildTable(intent, id, options.navigation,options.bodyHeightPt));
                     children.push(built.table);
                     tableSpaces.push(built.receipt.spacePolicy);

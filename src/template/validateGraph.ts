@@ -9,7 +9,7 @@ import type {Issue} from '../result.js';
 import type {ObjectSchema,Fragment,Repeat,CellRepeat} from './types.js';
 import {object,keys,name,text,own,issue} from './checks.js';
 import {dateDisplays} from '../binding/dateDisplay.js';
-export interface GraphContext {assembly?:boolean;groupLabelSpans?:boolean;scopedContents?:boolean;pageBreaks?:boolean;rowGroups?:boolean;groupDeclarations?:import('./types.js').RowGroup[]|undefined;bandText?:boolean;pageFields?:boolean;scopeSchemas?:Record<string,ObjectSchema>|undefined;heightModes?:boolean;fixedRootIds?:string[];allowEmptyRoots?:boolean;styles:Record<string,unknown>;globalSchema:ObjectSchema;localSchema:ObjectSchema;repeats:Repeat[];resolved?:boolean;images?:boolean;merged?:boolean;links?:boolean;contents?:boolean;cellContent?:boolean;itemImages?:boolean;cellRepeats?:CellRepeat[];areas?:boolean}
+export interface GraphContext {bodyColumns?:boolean;assembly?:boolean;groupLabelSpans?:boolean;scopedContents?:boolean;pageBreaks?:boolean;rowGroups?:boolean;groupDeclarations?:import('./types.js').RowGroup[]|undefined;bandText?:boolean;pageFields?:boolean;scopeSchemas?:Record<string,ObjectSchema>|undefined;heightModes?:boolean;fixedRootIds?:string[];allowEmptyRoots?:boolean;styles:Record<string,unknown>;globalSchema:ObjectSchema;localSchema:ObjectSchema;repeats:Repeat[];resolved?:boolean;images?:boolean;merged?:boolean;links?:boolean;contents?:boolean;cellContent?:boolean;itemImages?:boolean;cellRepeats?:CellRepeat[];areas?:boolean}
 export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Issue[]{
  let currentNode:string|undefined;
  const issues:Issue[]=[],fail=(p:string,nodeId=currentNode)=>issues.push({...issue('INVALID_TEMPLATE',p),...(nodeId===undefined?{}:{nodeId})});
@@ -117,6 +117,25 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
    if(ctx.resolved){if(typeof n.props.resourceId!=='string'||n.props.resourceId.length>128)fail(p+'.props.resourceId');}
    else {const s=n.props.source;if(!object(s)||!keys(s,['scope','key'])||![...Object.keys(scopes),...(ctx.itemImages?['item']:[]),...(ctx.rowGroups?['group']:[])].includes(s.scope)||!name(s.key)||s.key.includes('.'))fail(p+'.props.source');}
    for(const key of ['width','height']){const v=n.props[key];if(!object(v)||!keys(v,['value','unit'])||!['pt','mm'].includes(v.unit)||typeof v.value!=='number'||!Number.isFinite(v.value)||v.value<=0)fail(p+'.props.'+key);}
+  }else if(n.type==='columns'&&ctx.bodyColumns){
+   if(!keys(n,['id','type','props','columns'])||!object(n.props)||!keys(n.props,['gap'])||
+      !Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
+   if(own(n.props,'gap')){
+    const g=n.props.gap;
+    if(!object(g)||!keys(g,['unit','value'])||!['mm','pt'].includes(g.unit)||
+       typeof g.value!=='number'||g.value<0||!Number.isFinite(toPt(g as any)))fail(p+'.props.gap');
+   }
+   let total=0;
+   for(const [i,c] of n.columns.entries()){
+    const at=p+'.columns['+i+']';
+    if(!object(c)||!keys(c,['weight','childIds'])||!Number.isFinite(c.weight)||c.weight<=0){fail(at);continue;}
+    total+=c.weight;
+    for(const cid of refs(c.childIds,at+'.childIds')){
+     if(!own(nodes,cid)||!['text-block','image','line'].includes(nodes[cid]?.type))fail(at+'.childIds');
+     children.push(cid);
+    }
+   }
+   if(!Number.isFinite(total))fail(p+'.columns');
   }else if(n.type==='table'){
    if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
    if(own(n.props,'extendVerticalBordersToBodyEnd')&&typeof n.props.extendVerticalBordersToBodyEnd!=='boolean')fail(p+'.props.extendVerticalBordersToBodyEnd');
@@ -171,7 +190,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
  if(ctx.contents){const tocs=Object.values(nodes).filter(n=>n?.type==='table-of-contents');if(!ctx.scopedContents&&tocs.length>1)fail(path+'.contents');else if(ctx.scopedContents&&!ctx.resolved)for(const kind of ['section','document'])if(tocs.filter(n=>n.props?.scope?.kind===kind).length>1)fail(path+'.contents');}
  currentNode=undefined;
  const roots=refs(input.rootIds,path+'.rootIds');if(!roots.length&&!ctx.allowEmptyRoots)fail(path+'.rootIds');
- for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.bandText?['frame']:[]),...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
+ for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.bodyColumns?['columns']:[]),...(ctx.bandText?['frame']:[]),...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
  for(const id of Object.keys(nodes))if(parents.get(id)!==1)fail(path+'.nodes.'+id+'.parent',id);
  const active=new Set<string>(),visited=new Set<string>();
  const visit=(root:string)=>{

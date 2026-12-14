@@ -24,7 +24,7 @@ export {composeDocument} from './composition/composeDocument.js';
 export {composeTaskDocument} from './composition/composeTaskDocument.js';
 export type {TemplateDefinition,ValidatedTemplate,Format,Fragment,Repeat,CellRepeat,ObjectSchema,StringField,ImageField,TemplateImageBlock,ArrayField,FieldRef,TemplateNode} from './template/types.js';
 export type {PreparedInput,PreparedData} from './data/types.js';
-export type {DocumentNode,PageBreak,Table,TableRow,TableCell} from './composition/resolvedDocument.js';
+export type {DocumentNode,ColumnsBlock,PageBreak,Table,TableRow,TableCell} from './composition/resolvedDocument.js';
 export type {ImageBlock} from './composition/resolvedDocument.js';
 export type {PreparedPdfImage,PdfImageResources} from './pdf/imageResources.js';
 

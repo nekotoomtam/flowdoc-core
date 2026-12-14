@@ -24,6 +24,13 @@ export function* expandRowsSteps(format:Format,global:any,local:any,contentIndex
   if(source.type==='text-block')nodes[id]={...structuredClone(source),id,props:{...structuredClone(source.props),...(source.props.anchorId===undefined?{}:{anchorId:resolveScalar(source.props.anchorId,scopes)})} as any,children:bindInlines(source.children,scopes,instancePrefix,itemIndex,instanceOrigin,sourceMap,options.budget)};
   else if(source.type==='page-break'||source.type==='table-of-contents'||source.type==='line')nodes[id]={...structuredClone(source),id};
   else if(source.type==='image')nodes[id]={id,type:'image',props:{width:structuredClone(source.props.width),height:structuredClone(source.props.height),...(source.props.align===undefined?{}:{align:source.props.align}),resourceId:scopes[source.props.source.scope]![source.props.source.key]}};
+  else if(source.type==='columns'){
+   const columns=structuredClone(source.columns);
+   for(const column of columns){
+    for(const [i,child] of column.childIds.entries())column.childIds[i]=yield*clone(child);
+   }
+   nodes[id]={type:'columns',id,props:structuredClone(source.props),columns};
+  }
   else if(source.type==='table'){
    const rowIds:string[]=[],groups:import('../composition/resolvedDocument.js').ResolvedRowGroup[]=[];
    for(let ri=0;ri<source.rowIds.length;ri++){

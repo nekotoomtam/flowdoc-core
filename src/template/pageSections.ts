@@ -68,7 +68,7 @@ export function validatePageSections(t: Record<string, any>): Issue[] {
                 continue;
             }
             if (object(t.globalSchema) && object(t.globalSchema.fields) && object(t.styles))
-                issues.push(...validateGraph(source.fragment, { assembly:true,  pageBreaks: true, heightModes: true, fixedRootIds: source.fragment?.rootIds, allowEmptyRoots: true, styles: t.styles, ...({ scopeSchemas: { global: t.globalSchema as TemplateDefinition["globalSchema"], section: s.inputSchema } }), globalSchema: t.globalSchema as TemplateDefinition['globalSchema'], localSchema: { type: 'object', fields: {} }, rowGroups: true, groupLabelSpans:true, groupDeclarations: source.rowGroups, repeats: source.repeats, cellRepeats: source.cellRepeats, images: true, merged: true, links: true, contents: true, scopedContents:true, cellContent: true, itemImages: true, areas: true }, p + '.source.fragment'));
+                issues.push(...validateGraph(source.fragment, { assembly:true, bodyColumns:s.role!=='cover', pageBreaks: true, heightModes: true, fixedRootIds: source.fragment?.rootIds, allowEmptyRoots: true, styles: t.styles, ...({ scopeSchemas: { global: t.globalSchema as TemplateDefinition["globalSchema"], section: s.inputSchema } }), globalSchema: t.globalSchema as TemplateDefinition['globalSchema'], localSchema: { type: 'object', fields: {} }, rowGroups: true, groupLabelSpans:true, groupDeclarations: source.rowGroups, repeats: source.repeats, cellRepeats: source.cellRepeats, images: true, merged: true, links: true, contents: true, scopedContents:true, cellContent: true, itemImages: true, areas: true }, p + '.source.fragment'));
         }
         else
             fail(p + '.source.kind');

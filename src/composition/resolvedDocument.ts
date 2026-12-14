@@ -29,7 +29,11 @@ export interface FrameBlock {
 export interface ImageBlock {id:string;type:'image';props:{width:Length;height:Length;align?:'left'|'center'|'right';resourceId:string}}
 export type ContentsScope={kind:'section'}|{kind:'document'};
 export interface ContentsBlock {id:string;type:'table-of-contents';props:{textStyleId:string;scope?:ContentsScope}}
-export type DocumentNode=PageBreak|LineBlock|TextBlock|Table|TableRow|TableCell|ImageBlock|ContentsBlock|FrameBlock;
+export interface ColumnsBlock {
+  id:string;type:'columns';props:{gap?:Length};
+  columns:{weight:number;childIds:string[]}[];
+}
+export type DocumentNode=ColumnsBlock|PageBreak|LineBlock|TextBlock|Table|TableRow|TableCell|ImageBlock|ContentsBlock|FrameBlock;
 export interface FormatInstance {sectionId:string;areaId:string;areaEntryIndex:number;areaFormatId:string;format:string;sizing:import('../template/formatSizing.js').FormatSizing;rootIds:string[];rootStartIndex?:number}
 export interface EndingArea {areaId:string;verticalAlign:'bottom';rootStartIndex:number;rootIds:string[]}
 export interface ResolvedDocument {

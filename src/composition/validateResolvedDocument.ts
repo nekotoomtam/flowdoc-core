@@ -40,7 +40,7 @@ export function validateResolvedDocument(input: unknown): Issue[] {
         return issues;
     }
     const empty = { type: 'object' as const, fields: {} };
-    issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s: any) => s?.sourceKind === 'authored').flatMap((s: any) => Array.isArray(s.rootIds) ? s.rootIds.filter((id: string) => d.sourceMap[id]?.origin === 'authored') : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, 'document').map(i => ({ ...i, code: 'LAYOUT_FAILED' })));
+    issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { bodyColumns: true, pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s: any) => s?.sourceKind === 'authored').flatMap((s: any) => Array.isArray(s.rootIds) ? s.rootIds.filter((id: string) => d.sourceMap[id]?.origin === 'authored') : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, 'document').map(i => ({ ...i, code: 'LAYOUT_FAILED' })));
     const ids = new Set<string>(Object.keys(d.nodes));
     for (const n of Object.values(d.nodes))
         if (object(n) && n.type === 'text-block' && Array.isArray(n.children))
@@ -166,6 +166,18 @@ function validateSections(d: Record<string, any>, issues: Issue[]): void {
                 for (const c of n.children)
                     if (object(c))
                         members.set(c.id, s.sectionId);
+            if (n.type === 'columns' && Array.isArray(n.columns)) {
+                if (s.role !== 'body' || s.sourceKind !== 'authored' || d.sourceMap[id]?.areaId !== undefined)
+                    fail(p + '.rootIds');
+                for (const column of n.columns) {
+                    if (!object(column) || !Array.isArray(column.childIds)) continue;
+                    for (const child of column.childIds) {
+                        if (!name(child)) continue;
+                        if (d.sourceMap[child]?.areaId !== undefined) fail('sourceMap.' + child);
+                        pending.push(child);
+                    }
+                }
+            }
             for (const key of ['rowIds', 'cellIds', 'childIds'])
                 if (Array.isArray(n[key]))
                     pending.push(...n[key]);

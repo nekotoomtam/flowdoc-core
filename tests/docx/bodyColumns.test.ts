@@ -1,0 +1,30 @@
+import {it,expect} from 'vitest';
+import JSZip from 'jszip';
+import {createDocxEngine} from '../../src/index.js';
+import {columnTemplate,columnDocument,result} from '../helpers/bodyColumns.js';
+import {imageProvider} from './imageFixtures.js';
+import {fonts,staged} from './helpers.js';
+
+it('exports editable side-by-side content with a gap, allows splitting and retains the following real table',async()=>{
+ const t=columnTemplate(75),f=t.sections[0].source.fragment;
+ f.rootIds=['title','pair','items','after'];
+ const d=columnDocument(t),sink=staged(),engine=result(await createDocxEngine(fonts()));
+ result(await engine.generateDocxTo(d,imageProvider().provider,sink.output,{textLayout:'native'}));
+ const zip=await JSZip.loadAsync(Buffer.concat(sink.chunks)),xml=await zip.file('word/document.xml')!.async('string');
+ const tables=xml.match(/<w:tbl>.*?<\/w:tbl>/gs)!;
+ expect(tables).toHaveLength(2);
+ expect(tables[0]).not.toContain('w:cantSplit');
+ expect(tables[0]).toContain('w:drawing');
+ expect(tables[0]).toContain('w:pBdr');
+ expect(tables[0]).toContain('Customer');
+ expect(tables[0]).toContain('Item 74');
+ expect(tables[1]).toContain('Total');
+ expect(xml.split('Customer')).toHaveLength(2);
+ expect(xml.indexOf('After columns')).toBeGreaterThan(xml.indexOf('Total'));
+ expect(xml).toContain('</w:tbl><w:p>');
+ const widths=[...tables[0]!.matchAll(/<w:gridCol w:w="(\d+)"/g)].map(m=>Number(m[1]));
+ expect(widths).toHaveLength(3);
+ expect(widths[1]).toBe(300);
+ expect(widths[0]!/widths[2]!).toBeCloseTo(1.5,2);
+ expect(d.nodes[d.rootIds[1]!]!.type).toBe('columns');
+});

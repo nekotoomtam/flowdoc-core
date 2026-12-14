@@ -1,5 +1,6 @@
 import type {ResolvedDocument} from '../composition/resolvedDocument.js';
 import type {TextRuntime} from '../layout/textFlow.js';
+import type {PdfImageMetadata} from '../pdf/streamResources.js';
 import type {DrawDocument} from '../pdf/drawContract.js';
 import {documentFlow} from '../layout/documentFlow.js';
 import {fillContentsNumbers} from '../layout/fillContentsNumbers.js';
@@ -18,7 +19,8 @@ export function createBrowserLayoutCache(){return new BrowserLayoutCache();}
 // The host owns its font runtime. Yield on cache hits as well as native calls
 // so the worker can process newer input while finishing a long document.
 export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRuntime,
-  onPageClosed?: (partial:DrawDocument)=>void,signal?:AbortSignal,browserCache?:BrowserLayoutCache):Promise<DrawDocument>{
+  onPageClosed?: (partial:DrawDocument)=>void,signal?:AbortSignal,browserCache?:BrowserLayoutCache,
+  images:PdfImageMetadata={}):Promise<DrawDocument>{
   const cache=cacheTextRuntime(base);
   let deadline=performance.now()+8;
   async function checkpoint(){
@@ -34,7 +36,7 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
     async shape(text,font,size){await checkpoint();return cache.shape(text,font,size);},
   };
   try{
-    const draw=await documentFlow(document,runtime,{},{
+    const draw=await documentFlow(document,runtime,images,{
       maxPages:2000,signal,...(onPageClosed?{onPageClosed}:{}),
     });
     const anchors=indexDestinations(document,draw);
