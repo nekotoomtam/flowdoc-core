@@ -247,7 +247,11 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
             }
             rows.push(new TableRow({ children: cells, tableHeader: n.props.repeatHeaderRows && row < n.props.headerRowCount, cantSplit: inBand||!nodes[rid].props.allowBreak, keepNext: plan?.keptRows[nodeId]?.includes(rid) ?? false }));
         }
-        const table = new Table({ rows, columnWidths: [...grid], width: { type: WidthType.DXA, size: grid.reduce((a, b) => a + b, 0) }, layout: TableLayoutType.FIXED, indent: { type: WidthType.DXA, size: 0 }, borders: { top: sides.top, right: sides.right, bottom: sides.bottom, left: sides.left, insideHorizontal: sides.insideHorizontal, insideVertical: sides.insideVertical } });
+        const position=n.props.tableOffsetRatio;
+        const table = new Table({ rows, columnWidths: [...grid], width: { type: WidthType.DXA, size: grid.reduce((a, b) => a + b, 0) },
+            layout: TableLayoutType.FIXED,
+            ...(position===.5?{alignment:'center' as const}:position===1?{alignment:'right' as const}:{}),
+            indent: { type: WidthType.DXA, size: mapped.indentTwips??0 }, borders: { top: sides.top, right: sides.right, bottom: sides.bottom, left: sides.left, insideHorizontal: sides.insideHorizontal, insideVertical: sides.insideVertical } });
         return { table, receipt: { spacePolicy, nodeId, logicalCellIds, continuationCells, structuralEmptyParagraphs, keptRowIds: plan?.keptRows[nodeId] ?? [], groupEdges: plan?.edges.length??0, wordLayoutVerified: false } };
     });
 }

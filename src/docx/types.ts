@@ -108,6 +108,7 @@ export interface ExportIntent {
         sourceId?: string;
         scope: string;
         columnTwips: readonly number[];
+        indentTwips?: number;
         cells: readonly {
             nodeId: string;
             paddingTwips: Insets;

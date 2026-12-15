@@ -166,6 +166,9 @@ function validateSections(d: Record<string, any>, issues: Issue[]): void {
                 for (const c of n.children)
                     if (object(c))
                         members.set(c.id, s.sectionId);
+            if (n.type === 'table' && n.props?.tableOffsetRatio !== undefined &&
+                (s.role !== 'body' || s.sourceKind !== 'authored' || d.sourceMap[id]?.areaId !== undefined))
+                fail(p + '.rootIds');
             if (n.type === 'columns' && Array.isArray(n.columns)) {
                 if (s.role !== 'body' || s.sourceKind !== 'authored' || d.sourceMap[id]?.areaId !== undefined)
                     fail(p + '.rootIds');
