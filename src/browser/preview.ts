@@ -35,6 +35,8 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
     async breaks(text){await checkpoint();return cache.breaks(text);},
     async shape(text,font,size){await checkpoint();return cache.shape(text,font,size);},
   };
+  const finishScan=runtime.browserCache?.beginScan();
+  let completed=false;
   try{
     const draw=await documentFlow(document,runtime,images,{
       maxPages:2000,signal,...(onPageClosed?{onPageClosed}:{}),
@@ -43,6 +45,7 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
     await fillContentsNumbers(draw,anchors,runtime,true);
     await fillPageFields(draw,runtime);
     resolveLinkGeometry(document,draw,anchors);
+    completed=!signal?.aborted;
     return draw;
-  }finally{cache.dispose();}
+  }finally{finishScan?.(completed);cache.dispose();}
 }

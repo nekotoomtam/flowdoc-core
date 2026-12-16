@@ -18,7 +18,7 @@ export function resolveCellPadding(padding?:CellPadding):PaddingPt {
  const side=(key:keyof PaddingPt)=>padding?.[key]===undefined?4:toPt(padding[key]);
  return {top:side('top'),right:side('right'),bottom:side('bottom'),left:side('left')};
 }
-export async function measureCellContent(d:ResolvedDocument,childIds:string[],contentWidth:number,runtime:TextRuntime):Promise<MeasuredCellItem[]> {
+export async function measureCellContent(d:ResolvedDocument,childIds:string[],contentWidth:number,runtime:TextRuntime,rowId?:string):Promise<MeasuredCellItem[]> {
  const items:MeasuredCellItem[]=[];
  for(const id of childIds){const n=d.nodes[id];
   if(n?.type==='text-block'){
@@ -35,7 +35,7 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
    const cache=runtime.browserCache;
    const lines=styled?await measureStyledCell(n,d.styles,width,runtime):
     cache&&n.children.every(c=>c.type==='text'||c.type==='line-break')
-     ?await cache.measure(n,style,width,fontIdForStyle(style,runtime),plain):await plain();
+     ?await cache.measure(n,style,width,fontIdForStyle(style,runtime),plain,rowId):await plain();
    for(const measured of lines){
     // Align within the padded cell, using ink bounds rather than character count.
     const remaining=width-(measured.occupiedWidthPt??0),offset=inset+(n.props.textAlign==='center'?remaining/2:n.props.textAlign==='right'?remaining:0);
@@ -54,7 +54,7 @@ export async function measureCellContent(d:ResolvedDocument,childIds:string[],co
   }else if(n?.type==='frame'){
    const box=frameBox(n,contentWidth);
    if(!box.fits)throw new LayoutError(id,'Frame exceeds available width or fixed height');
-   const children=await measureCellContent(d,n.childIds,box.innerWidth,runtime);
+   const children=await measureCellContent(d,n.childIds,box.innerWidth,runtime,rowId);
    const heightPt=box.fixedHeight??Math.max(box.minHeight,box.top+box.bottom+children.reduce((sum,line)=>sum+line.heightPt,0));
    items.push({kind:'frame',nodeId:id,heightPt,box,items:children});
   }else throw new LayoutError(id,'Unsupported cell content');

@@ -8,10 +8,33 @@ export interface TableCut {
 }
 type Plan={rows:string[];cuts:TableCut[]};
 
+// Plain measurement produces one run per nonempty line. Pack only glyph
+// fields, which otherwise repeat six property names for every character.
+// Never retain the caller's mutable lines or hand them to another preview.
+type PackedGlyph=[number,number,number,number,number,number];
+type PackedRun=Omit<NonNullable<MeasuredLine['run']>,'glyphs'>&{glyphs:PackedGlyph[]};
+function pack(lines:MeasuredLine[]){
+ return JSON.stringify(lines.map(line=>line.run?{...line,run:{...line.run,
+  glyphs:line.run.glyphs.map((g):PackedGlyph=>[g.glyphId,g.advancePt,g.offsetXPt,g.offsetYPt,g.clusterStartOffset,g.clusterEndOffset])
+ }}:line));
+}
+function unpack(value:string):MeasuredLine[]{
+ const lines:(Omit<MeasuredLine,'run'>&{run?:PackedRun})[]=JSON.parse(value);
+ return lines.map(({run,...line})=>run?{...line,run:{...run,
+  glyphs:run.glyphs.map(([glyphId,advancePt,offsetXPt,offsetYPt,clusterStartOffset,clusterEndOffset])=>
+   ({glyphId,advancePt,offsetXPt,offsetYPt,clusterStartOffset,clusterEndOffset}))
+ }}:line);
+}
+
+type Scan={blocked:boolean};
+type Group={values:Map<string,string>;cost:number;scan:Scan|undefined};
+const maxGroups=8192,maxBytes=32*1024*1024;
+
 // Scoped to one editor Worker. Store serialized values so later layout or
 // preview consumers cannot mutate another revision's measurements.
 export class BrowserLayoutCache {
- private lines=new Map<string,string>();
+ private lines=new Map<string,Group>();
+ private scan:Scan|undefined;
  private bytes=0;
  private textWidths=new Map<string,number>();
  private widthBytes=0;
@@ -39,26 +62,62 @@ export class BrowserLayoutCache {
   this.textWidths.set(key,width);this.widthBytes+=2*key.length+64;
  }
 
- async measure(node:TextBlock,style:TextStyle,width:number,fontId:string,compute:()=>Promise<MeasuredLine[]>):Promise<MeasuredLine[]>{
-  const key=JSON.stringify([node,style,width,fontId]);
-  const cached=this.lines.get(key);
-  if(cached!==undefined){
-   this.lines.delete(key);this.lines.set(key,cached);
+ // Do not let new misses at the start of a scan evict the entire unread
+ // tail. After a completed scan under pressure, release untouched groups.
+ // Aborted and superseded previews must not prune a newer scan's cache.
+ beginScan(){
+  const scan=this.scan={blocked:false};
+  return (completed:boolean)=>{
+   if(this.scan!==scan)return;
+   this.scan=undefined;
+   if(completed&&scan.blocked){
+    for(const [id,group] of this.lines){
+     if(group.scan===scan)break;
+     this.lines.delete(id);this.bytes-=group.cost;
+    }
+   }
+  };
+ }
+
+ private touch(id:string,group:Group){
+  group.scan=this.scan;
+  this.lines.delete(id);
+  this.lines.set(id,group);
+ }
+
+ async measure(node:TextBlock,style:TextStyle,width:number,fontId:string,compute:()=>Promise<MeasuredLine[]>,groupId=node.id):Promise<MeasuredLine[]>{
+  // Only plain text and explicit breaks reach this path. Preserve owner
+  // identity, exact text, font and width. Alignment happens after measuring.
+  const key=JSON.stringify([node.id,node.children.map(c=>c.type==='text'?c.text:null),style,width,fontId]);
+  const scan=this.scan,prior=this.lines.get(groupId);
+  const cached=prior?.values.get(key);
+  if(prior&&cached!==undefined){
+   this.touch(groupId,prior);
    this.stats.reusedBlocks++;
-   return JSON.parse(cached);
+   return unpack(cached);
   }
   this.stats.measuredBlocks++;
-  const result=await compute(),serialized=JSON.stringify(result);
-  const cost=2*(key.length+serialized.length)+128,limit=32*1024*1024;
-  if(cost>limit)return result;
-  while(this.lines.size&&(this.bytes+cost>limit||this.lines.size>=8192)){
-   const oldest=this.lines.keys().next().value!;
-   this.bytes-=2*(oldest.length+this.lines.get(oldest)!.length)+128;
-   this.lines.delete(oldest);
+  const result=await compute();
+  if(this.scan!==scan)return result;
+  let group=this.lines.get(groupId);
+  if(group?.values.has(key))return result;
+  const serialized=pack(result),cost=2*(key.length+serialized.length)+128,overhead=2*groupId.length+256;
+  if(cost+overhead>maxBytes)return result;
+  // A row shares one eviction slot. Each cell / prior edit is still
+  // charged separately and can only hit with an exact measurement key.
+  while(this.bytes+cost+(group?0:overhead)>maxBytes||(!group&&this.lines.size>=maxGroups)){
+   const [id,oldest]=this.lines.entries().next().value!;
+   if(scan&&oldest.scan!==scan){scan.blocked=true;return result;}
+   this.lines.delete(id);this.bytes-=oldest.cost;
+   if(group===oldest)group=undefined;
   }
-  const existing=this.lines.get(key);
-  if(existing!==undefined)this.bytes-=2*(key.length+existing.length)+128;
-  this.lines.set(key,serialized);this.bytes+=cost;
+  if(!group){
+   group={values:new Map(),cost:overhead,scan};
+   this.bytes+=overhead;
+  }
+  group.values.set(key,serialized);
+  group.cost+=cost;this.bytes+=cost;
+  this.touch(groupId,group);
   return result;
  }
 

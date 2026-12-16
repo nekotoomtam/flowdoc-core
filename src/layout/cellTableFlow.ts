@@ -26,7 +26,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   if(Object.values(padding).some(v=>!Number.isFinite(v)||v<0))throw new LayoutError(c.id,'Invalid converted cell padding');
   if(!Number.isFinite(contentWidth)||contentWidth<=0)throw new LayoutError(c.id,'Cell padding leaves no content width');
   let offset=padding.top;const lines:Cell['lines']=[];
-  for(const measured of await measureCellContent(d,n.childIds,contentWidth,runtime)){const line=probe.item(measured);lines.push({line,offset,drawn:false});offset+=line.heightPt;}
+  for(const measured of await measureCellContent(d,n.childIds,contentWidth,runtime,t.rowIds[c.row])){const line=probe.item(measured);lines.push({line,offset,drawn:false});offset+=line.heightPt;}
   const cell:Cell={...c,padding,contentWidth,lines,fillColor:n.props.fillColor??(c.row<t.props.headerRowCount?t.props.headerFillColor:undefined)};
   if(labelIds.has(c.id)){
    const text=d.nodes[n.childIds[0]!];if(text?.type!=='text-block')throw new LayoutError(c.id,'Expected group label text');
