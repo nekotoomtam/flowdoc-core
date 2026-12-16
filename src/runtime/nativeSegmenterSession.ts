@@ -24,7 +24,7 @@ function offsets(raw:any,text:string,id:number):number[]{
 // Exact JSON string byte count without allocating an oversized escaped string.
 function stringBytes(text:string){let bytes=2;for(const ch of text){const c=ch.codePointAt(0)!;bytes+=c===34||c===92||[8,9,10,12,13].includes(c)?2:c<32?6:Buffer.byteLength(ch);}return bytes;}
 
-/** A generation owns this session. At most one native roundtrip is active. */
+/** A generation owns this session. At most one bounded group is in flight. */
 export class NativeSegmenterSession {
  private readonly child;
  private readonly exited:Promise<void>;
@@ -37,7 +37,7 @@ export class NativeSegmenterSession {
  private sequence=0;
  private retainedBytes=0;
  private queue:Request[]=[];
- private active:Request|undefined;
+ private active:Request[]=[];
  private chunks:Buffer[]=[];
  private received=0;
  private startup:ReturnType<typeof setTimeout>|undefined;
@@ -63,11 +63,22 @@ export class NativeSegmenterSession {
   if(this.signal?.aborted)this.abort();
  }
  private receive(chunk:Buffer){
+  // Only responses for frames already sent may share a chunk. Never consume
+  // a trailing line as the handshake or the answer to the next group.
+  while(chunk.length&&!this.failure){
+   if(this.ready&&!this.active.length){this.fail(Error('Unexpected segmenter response'));return;}
+   const line=chunk.indexOf(10);
+   if(line<0||line===chunk.length-1){this.part(chunk);return;}
+   if(!this.ready||this.active.length<=1){this.fail(Error('Unexpected segmenter response'));return;}
+   this.part(chunk.subarray(0,line+1));
+   chunk=chunk.subarray(line+1);
+  }
+ }
+ private part(chunk:Buffer){
   if(this.failure)return;
   const limit=this.ready?this.limits.maxBuffer:1024;
   if(this.received+chunk.length>limit){this.fail(Error('Segmenter response too large'));return;}
   const newline=chunk.indexOf(10);
-  if(newline>=0&&newline!==chunk.length-1){this.fail(Error('Unexpected segmenter response'));return;}
   this.chunks.push(chunk);this.received+=chunk.length;if(newline<0)return;
   try{
    let raw:any;
@@ -77,9 +88,9 @@ export class NativeSegmenterSession {
     if(!validIdentity(raw)||raw.protocol!=='flowdoc-segmenter-session/1')throw Error('Incompatible segmenter protocol');
     this.ready=true;clearTimeout(this.startup);this.startup=undefined;this.pump();return;
    }
-   const request=this.active;if(!request)throw Error('Unexpected segmenter response');
+   const request=this.active[0];if(!request)throw Error('Unexpected segmenter response');
    const value=offsets(raw,request.text,request.id);
-   this.active=undefined;clearTimeout(request.timer);this.retainedBytes-=request.bytes;
+   this.active.shift();clearTimeout(request.timer);this.retainedBytes-=request.bytes;
    request.resolve(value);this.pump();
   }catch(error){this.fail(error instanceof Error?error:Error('Invalid segmenter response'));}
  }
@@ -88,30 +99,35 @@ export class NativeSegmenterSession {
   if(this.failure)return Promise.reject(this.failure);
   if(!text||!text.isWellFormed())return Promise.reject(Error('Invalid segmenter input'));
   const bytes=text.length*2;
-  if(this.queue.length+Number(!!this.active)>=this.limits.maxRequests||this.retainedBytes+bytes>this.limits.maxRetainedBytes)return Promise.reject(Error('Segmenter request budget exceeded'));
+  if(this.queue.length+this.active.length>=this.limits.maxRequests||this.retainedBytes+bytes>this.limits.maxRetainedBytes)return Promise.reject(Error('Segmenter request budget exceeded'));
   const id=this.sequence+1;
   if(!Number.isSafeInteger(id)||stringBytes(text)+Buffer.byteLength(`{"id":${id},"text":}`)>this.limits.maxFrame)return Promise.reject(Error('Segmenter request frame too large'));
   this.sequence=id;this.retainedBytes+=bytes;
   return new Promise((resolve,reject)=>{
    this.queue.push({id,text,bytes,resolve,reject,timer:setTimeout(()=>this.fail(Error('Segmenter request timed out')),this.limits.timeout)});
-   this.pump();
+   if(this.queue.length===1)queueMicrotask(()=>this.pump());
   });
  }
  private pump(){
-  if(!this.ready||this.failure||this.active||this.draining)return;
-  const request=this.queue.shift();if(!request)return;this.active=request;
-  const body=Buffer.from(JSON.stringify({id:request.id,text:request.text})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);
-  // The frame bound was checked before retaining the request.
+  if(!this.ready||this.failure||this.active.length||this.draining||!this.queue.length)return;
+  let count=0;
+  while(count<8&&count<this.queue.length&&this.queue[count]!.text.length<=256)count++;
+  this.active=this.queue.splice(0,count||1);
+  const frames:Buffer[]=[];
+  for(const request of this.active){
+   const body=Buffer.from(JSON.stringify({id:request.id,text:request.text})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);
+   frames.push(header,body);
+  }
   try{
-   if(!this.child.stdin.write(Buffer.concat([header,body]))){this.draining=true;this.child.stdin.once('drain',this.drain);}
+   if(!this.child.stdin.write(Buffer.concat(frames))){this.draining=true;this.child.stdin.once('drain',this.drain);}
   }catch{this.fail(Error('Segmenter input failed'));}
  }
  private fail(error:Error){
   if(this.failure)return;this.failure=error;
   clearTimeout(this.startup);this.startup=undefined;
   this.signal?.removeEventListener('abort',this.abort);this.child.stdin.removeListener('drain',this.drain);
-  for(const request of [...(this.active?[this.active]:[]),...this.queue]){clearTimeout(request.timer);request.reject(error);}
-  this.active=undefined;this.queue=[];this.retainedBytes=0;this.chunks=[];this.received=0;
+  for(const request of [...this.active,...this.queue]){clearTimeout(request.timer);request.reject(error);}
+  this.active=[];this.queue=[];this.retainedBytes=0;this.chunks=[];this.received=0;
   if(!this.ended){this.child.kill('SIGTERM');this.killTimer=setTimeout(()=>this.child.kill('SIGKILL'),this.limits.terminateMs);}
  }
  async close():Promise<void>{

@@ -33,7 +33,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  const xs=[0];for(const w of widths)xs.push(xs.at(-1)!+w);
  const labelIds=new Set((t.rowGroups??[]).flatMap(g=>g.groupLabel?[g.groupLabel.cellId]:[]));
  const cells:Cell[]=pass?.cells??[];
- if(grid)for(const c of grid.cells){if(runtime.checkpoint)await runtime.checkpoint();const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
+ const measure=async(c:GridCell):Promise<Cell>=>{
+  if(runtime.checkpoint)await runtime.checkpoint();
+  const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
   const probe=nativeTableProbe(t.id,n,runtime),padding=probe.padding,contentWidth=xs[c.column+c.colSpan]!-xs[c.column]!-padding.left-padding.right;
   if(Object.values(padding).some(v=>!Number.isFinite(v)||v<0))throw new LayoutError(c.id,'Invalid converted cell padding');
   if(!Number.isFinite(contentWidth)||contentWidth<=0)throw new LayoutError(c.id,'Cell padding leaves no content width');
@@ -47,7 +49,29 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    const continuation=async()=>measured??(measured=await measureCellContent({...d,nodes:{...d.nodes,[text.id]:continued}},n.childIds,contentWidth,runtime)),first=lines.map(l=>l.line);
    cell.label={first,continuation,active:first,shown:false,windowFrom:0};cell.lines=[];
   }
-  cells.push(cell);
+  return cell;
+ };
+ const canBatch=runtime.nativeCellBatch&&!s.bounded&&!runtime.checkpoint&&!runtime.browserCache&&!runtime.spacingProbe&&!t.rowGroups?.length;
+ const shortText=(c:GridCell)=>{
+  if(c.rowSpan!==1||c.colSpan!==1)return false;
+  const n=d.nodes[c.id];
+  if(n?.type!=='table-cell'||n.childIds.length!==1)return false;
+  const block=d.nodes[n.childIds[0]!];
+  if(block?.type!=='text-block'||block.props.pageFieldLayout||block.children.length!==1)return false;
+  const leaf=block.children[0]!;
+  return leaf.type==='text'&&!leaf.styleOverride&&!leaf.textStyleId&&leaf.text.length<=256;
+ };
+ if(grid)for(let i=0;i<grid.cells.length;){
+  let end=i;
+  // The native segmenter accepts eight outstanding requests, including the active one.
+  if(canBatch)while(end<grid.cells.length&&end-i<8&&shortText(grid.cells[end]!))end++;
+  if(end-i<2){cells.push(await measure(grid.cells[i++]!));continue;}
+  // Drain all in-flight work, then surface errors and commit cells in authored order.
+  for(const item of await Promise.allSettled(grid.cells.slice(i,end).map(measure))){
+   if(item.status==='rejected')throw item.reason;
+   cells.push(item.value);
+  }
+  i=end;
  }
  const headerCount=t.props.headerRowCount,headerCells=cells.filter(c=>c.row<headerCount);
  const body=cells.filter(c=>c.row>=headerCount).map(c=>({...c,row:c.row-headerCount}));
@@ -79,12 +103,14 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  if(!Number.isFinite(stroke)||stroke<0||stroke>1)throw new LayoutError(t.id,'Invalid spacing probe row stroke');
  if(stroke&&(headerCount||body.some(c=>c.rowSpan!==1||c.label)))throw new LayoutError(t.id,'Spacing probe requires ordinary unmerged rows without headers');
  const rowSpace=rowIds.map(()=>stroke);
- const planCache=runtime.browserCache&&!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
-  body.every(c=>c.rowSpan===1)?runtime.browserCache:undefined;
+ // Within a pass, geometry is reusable even when no browser plan survives it.
+ const simpleRows=!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
+  body.every(c=>c.rowSpan===1);
+ const planCache=simpleRows?runtime.browserCache:undefined;
  // The grid already visits rows in order. Within an unmerged row only
  // the maximum matters. Retain the full solver for non-independent rows.
- const independent=!!planCache&&body.every(c=>c.colSpan===1);
- if(independent)pass?.capture?.(cells,xs,s.left);
+ const independent=simpleRows&&body.every(c=>c.colSpan===1);
+ if(independent&&planCache)pass?.capture?.(cells,xs,s.left);
  const cellHeight=(c:Cell)=>(c.lines.at(-1)?.offset??c.padding.top)+(c.lines.at(-1)?.line.heightPt??0)+c.padding.bottom;
  const fullGeometry=()=>{const heights=rowIds.map(()=>0),ordered=independent?body:[...body].sort((a,b)=>a.row+a.rowSpan-b.row-b.rowSpan||a.row-b.row||a.column-b.column);
   for(const c of ordered.filter(c=>!c.label&&c.rowSpan===1))heights[c.row]=Math.max(heights[c.row]!,cellHeight(c));

@@ -4,6 +4,8 @@ import {columnDocument,columnTemplate} from '../helpers/bodyColumns.js';
 import {imageId} from '../docx/imageFixtures.js';
 import {mergedDoc} from '../helpers/merged.js';
 import {fakeRuntime} from '../helpers/document.js';
+import {documentFlow} from '../../src/layout/documentFlow.js';
+import {cacheTextRuntime} from '../../src/runtime/cacheTextRuntime.js';
 
 function thaiTable(){
  const d=mergedDoc(),t=d.nodes.table;
@@ -21,6 +23,50 @@ function thaiTable(){
  }
  return d;
 }
+
+it('groups only short native cells, preserving row order, fallback barriers and output',async()=>{
+ const d=thaiTable();
+ d.nodes.table.rowIds.length=12;
+ d.nodes.row3c0t.children[0].text='ยาว'.repeat(100);
+ d.nodes.row6c0.childIds=[];
+ d.nodes.row7c0t.children[0].text='ข้อความ\nคนละบรรทัด';
+ const expected=await documentFlow(d,fakeRuntime);
+ let active=0,peak=0;
+ const runtime=cacheTextRuntime({...fakeRuntime,nativeCellBatch:true,async breaks(text){
+  active++;peak=Math.max(active,peak);
+  if(text.length>256)expect(active).toBe(1);
+  try{
+   if(text.includes(' 0 '))await new Promise(resolve=>setTimeout(resolve,5));
+   return await fakeRuntime.breaks(text);
+  }finally{active--;}
+ }});
+ try{
+  expect(await documentFlow(d,runtime)).toEqual(expected);
+  expect(peak).toBeGreaterThan(1);expect(peak).toBeLessThanOrEqual(8);
+  runtime.dispose();
+  peak=0;
+  expect(await documentFlow(d,{...runtime,checkpoint:async()=>{}})).toEqual(expected);
+  expect(peak).toBe(1);
+  expect(active).toBe(0);
+ }finally{runtime.dispose();}
+});
+
+it('drains a failed native cell group and reports its first authored error',async()=>{
+ const d=thaiTable();
+ d.nodes.row0c0t.children[0].text='first';
+ d.nodes.row0c1t.children[0].text='second';
+ let active=0,second=false;
+ const result=documentFlow(d,{...fakeRuntime,nativeCellBatch:true,async breaks(text){
+  active++;
+  try{
+   if(text==='first'){await new Promise(resolve=>setTimeout(resolve,10));throw Error('first failure');}
+   if(text==='second'){second=true;throw Error('second failure');}
+   return await fakeRuntime.breaks(text);
+  }finally{active--;}
+ }});
+ await expect(result).rejects.toThrow('first failure');
+ expect(second).toBe(true);expect(active).toBe(0);
+});
 
 it('replays certified cuts before a changed Thai row and keeps current run text on every page',async()=>{
  const d=thaiTable(),cache=createBrowserLayoutCache();
@@ -73,7 +119,10 @@ it('matches full geometry for shifted lines, replay, changed media, font, style 
  d.nodes.row16c2.childIds=[];
  const match=async(runtime=fakeRuntime)=>{
   const result=await layoutBrowserPreview(d,runtime,undefined,undefined,cache);
-  expect(result).toEqual(await layoutBrowserPreview(d,runtime));
+  // An empty spacing probe forces the general solver without changing the spacing.
+  const reference=await layoutBrowserPreview(d,{...runtime,spacingProbe:{}});
+  expect(await layoutBrowserPreview(d,runtime)).toEqual(reference);
+  expect(result).toEqual(reference);
   return result;
  };
  const first=await match();
@@ -169,7 +218,9 @@ it('distinguishes a later line beyond blank rows from trailing padding',async()=
  for(const i of [3,4,5,6,16,17])d.nodes['num'+i+'c'].childIds=[];
  const compare=async()=>{
   const draw=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
-  expect(draw).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+  const reference=await layoutBrowserPreview(d,{...fakeRuntime,spacingProbe:{}});
+  expect(await layoutBrowserPreview(d,fakeRuntime)).toEqual(reference);
+  expect(draw).toEqual(reference);
   return draw;
  };
  const first=await compare();
