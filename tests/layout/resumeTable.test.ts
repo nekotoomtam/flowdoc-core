@@ -1,5 +1,7 @@
 import {expect,it} from 'vitest';
 import {createBrowserLayoutCache,layoutBrowserPreview} from '../../src/browser/preview.js';
+import {columnDocument,columnTemplate} from '../helpers/bodyColumns.js';
+import {imageId} from '../docx/imageFixtures.js';
 import {mergedDoc} from '../helpers/merged.js';
 import {fakeRuntime} from '../helpers/document.js';
 
@@ -45,11 +47,14 @@ it('replays certified cuts before a changed Thai row and keeps current run text 
 },30000);
 
 it('uses ordinary pagination for spans while measuring unchanged cells from this session',async()=>{
- const d=mergedDoc(82),cache=createBrowserLayoutCache();
- await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
+ const d=mergedDoc(82),cache=createBrowserLayoutCache(),original=structuredClone(d);
+ const first=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
+ expect(first).toEqual(await layoutBrowserPreview(original,fakeRuntime));
  d.nodes.bt.children[0].text='แก้ค่ากลางตาราง';
  const edited=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
  expect(edited).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+ expect(edited).not.toEqual(first);
+ expect(await layoutBrowserPreview(original,fakeRuntime,undefined,undefined,cache)).toEqual(first);
  expect(cache.stats.replayedCuts).toBe(0);
  expect(cache.stats.reusedBlocks).toBeGreaterThan(0);
 });
@@ -176,4 +181,34 @@ it('distinguishes a later line beyond blank rows from trailing padding',async()=
  expect(await compare()).toEqual(first);
  d.nodes.num7t.children[0].text='สูงเกินหน้า\n'.repeat(10);
  await expect(layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache)).rejects.toThrow('Protected row exceeds page');
+});
+
+it('keeps Thai runs, unequal columns, an image and a forced break identical through edit and undo',async()=>{
+ const template=columnTemplate(95),cache=createBrowserLayoutCache();
+ const {nodes,rootIds}=template.sections[0].source.fragment;
+ nodes.br={id:'br',type:'page-break'};
+ rootIds.splice(rootIds.indexOf('after'),0,'br');
+ nodes.amount.children=[
+  {id:'label',type:'text',text:'ยอดสุทธิ ',styleOverride:{bold:true}},
+  {id:'total',type:'text',text:'เก้าอี้สีฟ้า'},
+ ];
+ const images={[imageId]:{width:32,height:16}};
+ const check=async(t:typeof template)=>{
+  const d=columnDocument(t),snapshot=structuredClone(d);
+  const draw=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache,images);
+  expect(draw).toEqual(await layoutBrowserPreview(snapshot,fakeRuntime,undefined,undefined,undefined,images));
+  expect(d).toEqual(snapshot);
+  expect(draw.pages.length).toBeGreaterThan(2);
+  expect(draw.pages.flatMap(p=>p.images??[])).toHaveLength(1);
+  expect(draw.pages.at(-1)!.commands.some(c=>c.text==='After columns')).toBe(true);
+  return draw;
+ };
+ const original=structuredClone(template),first=await check(template);
+ nodes['line-5'].children[0].text='น้ำผึ้ง เก้าอี้ ค่าจัดส่ง '.repeat(28);
+ nodes.amount.children[1].text='แก้ไขจำนวนชิ้น';
+ const edited=await check(template);
+ expect(edited).not.toEqual(first);
+ expect(edited.pages.at(-1)!.commands.some(c=>c.text?.includes('แก้ไข'))).toBe(true);
+ expect(await check(original)).toEqual(first);
+ expect(cache.stats.reusedBlocks).toBeGreaterThan(0);
 });

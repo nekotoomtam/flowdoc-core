@@ -12,18 +12,24 @@ type Plan={rows:string[];cuts:TableCut[]};
 // fields, which otherwise repeat six property names for every character.
 // Never retain the caller's mutable lines or hand them to another preview.
 type PackedGlyph=[number,number,number,number,number,number];
-type PackedRun=Omit<NonNullable<MeasuredLine['run']>,'glyphs'>&{glyphs:PackedGlyph[]};
 function pack(lines:MeasuredLine[]){
  return JSON.stringify(lines.map(line=>line.run?{...line,run:{...line.run,
   glyphs:line.run.glyphs.map((g):PackedGlyph=>[g.glyphId,g.advancePt,g.offsetXPt,g.offsetYPt,g.clusterStartOffset,g.clusterEndOffset])
  }}:line));
 }
 function unpack(value:string):MeasuredLine[]{
- const lines:(Omit<MeasuredLine,'run'>&{run?:PackedRun})[]=JSON.parse(value);
- return lines.map(({run,...line})=>run?{...line,run:{...run,
-  glyphs:run.glyphs.map(([glyphId,advancePt,offsetXPt,offsetYPt,clusterStartOffset,clusterEndOffset])=>
-   ({glyphId,advancePt,offsetXPt,offsetYPt,clusterStartOffset,clusterEndOffset}))
- }}:line);
+ // JSON.parse owns every object in this copy. Expand only the packed
+ // glyphs, without rebuilding the lines, bounds or runs a second time.
+ const lines:MeasuredLine[]=JSON.parse(value);
+ for(const line of lines){
+  if(!line.run)continue;
+  const glyphs=line.run.glyphs;
+  for(let i=0;i<glyphs.length;i++){
+   const g=glyphs[i] as unknown as PackedGlyph;
+   glyphs[i]={glyphId:g[0],advancePt:g[1],offsetXPt:g[2],offsetYPt:g[3],clusterStartOffset:g[4],clusterEndOffset:g[5]};
+  }
+ }
+ return lines;
 }
 
 type Scan={blocked:boolean};

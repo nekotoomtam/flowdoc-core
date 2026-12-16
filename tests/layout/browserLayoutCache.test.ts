@@ -101,3 +101,31 @@ it('does not publish a late result over a newer scan or store rejected work',asy
  expect(cache.stats.reusedBlocks).toBe(1);
  current(true);
 });
+
+it('reconstructs every glyph field in an isolated copy across a small and a large scan',async()=>{
+ const cache=createBrowserLayoutCache();
+ const get=()=>cache.measure(base,style,140,'font',async()=>[
+  {heightPt:18},{heightPt:18,occupiedWidthPt:20,run:{
+   nodeId:base.id,kind:'glyph-run',fontId:'font',text:'กิ้ง',fontSizePt:12,lineHeightPt:18,
+   baselineOffsetPt:13,color:'00AABB',bounds:{xPt:1.25,yPt:0,widthPt:20,heightPt:18},
+   glyphs:[
+    {glyphId:52,advancePt:10,offsetXPt:-1.5,offsetYPt:2,clusterStartOffset:0,clusterEndOffset:3},
+    {glyphId:74,advancePt:0,offsetXPt:1,offsetYPt:-2.25,clusterStartOffset:0,clusterEndOffset:3},
+    {glyphId:84,advancePt:10,offsetXPt:0,offsetYPt:0,clusterStartOffset:3,clusterEndOffset:4},
+   ],
+  }},
+ ],'row');
+ const first=cache.beginScan(),expected=await get();
+ first(true);
+ const many=cache.beginScan();
+ for(let i=0;i<3000;i++)await cache.measure({...base,id:'other'+i},style,140,'font',empty,'group'+i);
+ const hit=await get();
+ expect(hit).toEqual(expected);
+ hit[1]!.run!.glyphs[1]!.clusterEndOffset=0;
+ hit[1]!.run!.bounds.xPt=42;
+ many(true);
+ const final=cache.beginScan();
+ expect(await get()).toEqual(expected);
+ expect(cache.stats.reusedBlocks).toBe(2);
+ final(true);
+});
