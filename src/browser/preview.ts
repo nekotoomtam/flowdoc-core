@@ -8,6 +8,7 @@ import {fillPageFields} from '../layout/fillPageFields.js';
 import {indexDestinations,resolveLinkGeometry} from '../layout/linkGeometry.js';
 import {cacheTextRuntime} from '../runtime/cacheTextRuntime.js';
 export {prepareGeneration} from '../data/prepareGeneration.js';
+export {createBrowserComposer} from './composePreview.js';
 export {composeDocument} from '../composition/composeDocument.js';
 export {selectFont} from '../fonts/selection.js';
 export {scriptSpans} from '../runtime/scriptSpans.js';
