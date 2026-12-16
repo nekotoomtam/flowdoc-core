@@ -91,3 +91,89 @@ it('matches full geometry for shifted lines, replay, changed media, font, style 
  d.nodes.rule.props.thickness=pt(1.5);
  expect(await match()).toEqual(first);
 },30000);
+
+function numberedTable(pages:number){
+ const d=mergedDoc(),nodes=d.nodes,t=nodes.table;
+ t.rowIds=[];t.props.headerRowCount=0;t.props.repeatHeaderRows=false;
+ d.styles.body.lineHeightPt=90;
+ const pt=(value:number)=>({value,unit:'pt'});
+ // Three two-line rows fit on each page. Compact page fields are filled
+ // only after the final page count is known.
+ d.sections[0].footer={baseTextStyleId:'body',rootIds:['folio'],nodes:{
+  folio:{id:'folio',type:'text-block',props:{textStyleId:'body',pageFieldLayout:'compact'},children:[
+   {id:'current',type:'system-page-field',field:'current',width:pt(40)},
+   {id:'slash',type:'text',text:' / '},
+   {id:'total',type:'system-page-field',field:'total',width:pt(40)}
+  ]}
+ }};
+ for(let row=0;row<pages*3;row++){
+  const id='num'+row,cell=id+'c',block=id+'t';
+  t.rowIds.push(id);
+  nodes[id]={id,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  nodes[cell]={id:cell,type:'table-cell',props:{columnIndex:0},childIds:[block]};
+  nodes[block]={...nodes.bt,id:block,children:[{id:block+'leaf',type:'text',text:'แถว '+row+'\nสินค้า'}]};
+ }
+ t.columns=t.columns.slice(0,1);
+ return d;
+}
+
+for(const pages of [9,99])it('updates totals on every page after a page-three edit at '+pages+' pages',async()=>{
+ const d=numberedTable(pages),cache=createBrowserLayoutCache();
+ async function check(total:number){
+  const draw=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
+  expect(draw.pages).toHaveLength(total);
+  expect(draw).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+  for(const [index,page] of draw.pages.entries())
+   expect(page.commands.some((c:any)=>c.text===(index+1)+' / '+total)).toBe(true);
+  return draw;
+ }
+ const first=await check(pages);
+ const leaf=d.nodes.num7t.children[0],original=leaf.text;
+ expect(first.pages[2]!.commands.some((c:any)=>c.text?.includes('แถว 7'))).toBe(true);
+ leaf.text='แก้ 7\nสินค้า';
+ const edited=await check(pages);
+ expect(edited).not.toEqual(first);
+ leaf.text+='\nบรรทัดเพิ่ม\nอีกบรรทัด';
+ await check(pages+1);
+ leaf.text=original;
+ expect(await check(pages)).toEqual(first);
+},30000);
+
+it('resumes cut arithmetic only after returning to a clean matching row boundary',async()=>{
+ const d=numberedTable(12),cache=createBrowserLayoutCache();
+ const run=()=>layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
+ const first=await run();
+ // Redistribute one line inside page three. Its neighbours regain the
+ // original y at the next page, but the edited page must be planned anew.
+ d.nodes.num6t.children[0].text+='\nเพิ่ม';
+ d.nodes.num7t.children[0].text='สั้น';
+ d.nodes.num22t.children[0].text='เนื้อหาใหม่\nท้ายตาราง';
+ const before=cache.stats.replayedCuts;
+ const changed=await run();
+ expect(changed.pages).toHaveLength(first.pages.length);
+ expect(changed).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+ expect(cache.stats.replayedCuts-before).toBeGreaterThan(5);
+ expect(changed.pages[7]!.commands.some((c:any)=>c.text==='เนื้อหาใหม่')).toBe(true);
+ d.nodes.num16t.children[0].text+='\nเพิ่ม\nเพิ่ม';
+ expect(await run()).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+});
+
+it('distinguishes a later line beyond blank rows from trailing padding',async()=>{
+ const d=numberedTable(6),cache=createBrowserLayoutCache();
+ // Keep authored empty rows at the page boundary and at the tail.
+ for(const i of [3,4,5,6,16,17])d.nodes['num'+i+'c'].childIds=[];
+ const compare=async()=>{
+  const draw=await layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache);
+  expect(draw).toEqual(await layoutBrowserPreview(d,fakeRuntime));
+  return draw;
+ };
+ const first=await compare();
+ d.nodes.num7c.childIds=[];
+ d.nodes.num8c.childIds=[];
+ await compare();
+ d.nodes.num7c.childIds=['num7t'];
+ d.nodes.num8c.childIds=['num8t'];
+ expect(await compare()).toEqual(first);
+ d.nodes.num7t.children[0].text='สูงเกินหน้า\n'.repeat(10);
+ await expect(layoutBrowserPreview(d,fakeRuntime,undefined,undefined,cache)).rejects.toThrow('Protected row exceeds page');
+});

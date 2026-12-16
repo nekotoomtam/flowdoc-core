@@ -4,7 +4,7 @@ import type {TextBlock,TextStyle} from '../composition/resolvedDocument.js';
 export interface RowShift {cell:number;line:number;delta:number}
 export interface TableCut {
  from:number; capacity:number; header:number; cut:number; paintTo:number;
- requiredRows:number; shifts:RowShift[];
+ requiredRows:number; shifts:RowShift[]; restartRow?:number;
 }
 type Plan={rows:string[];cuts:TableCut[]};
 
@@ -65,7 +65,7 @@ export class BrowserLayoutCache {
  previous(tableId:string){return this.plans.get(tableId);}
  save(tableId:string,rows:string[],cuts:TableCut[]){
   const cost=256+rows.reduce((n,row)=>n+64+row.length*2,0)+
-   cuts.reduce((n,cut)=>n+192+cut.shifts.length*96,0);
+   cuts.reduce((n,cut)=>n+208+cut.shifts.length*96,0);
   const limit=4*1024*1024;
   if(cost>limit)return;
   const evict=(id:string)=>{
