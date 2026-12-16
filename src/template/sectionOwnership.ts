@@ -16,8 +16,10 @@ import type { Issue, Result } from '../result.js';
 const empty: ObjectSchema = { type: 'object', fields: {} };
 export function validateOwnedTemplate(input: unknown): Result<ValidatedTemplate> {
     const issues: Issue[] = [], fail = (p: string) => issues.push(issue('INVALID_TEMPLATE', p));
-    if (!isJson(input) || !object(input))
-        return { ok: false, issues: [issue('INVALID_TEMPLATE', 'template')], warnings: [] };
+    // Both raw JSON and object inputs enter through this single check.
+    // Check descriptors before accessing the model version or cloning.
+    if (!isJson(input) || !object(input) || input.nodeModelVersion!==20)
+        return {ok:false,issues:[issue('INVALID_TEMPLATE','nodeModelVersion','Only model20 documents are supported')],warnings:[]};
     const t = structuredClone(input) as any;
     if (!keys(t, ['schemaVersion', 'nodeModelVersion', 'templateId', 'docKey', 'version', 'name', 'defaultFileName', 'book', 'styles', 'globalSchema', 'examples', 'pageLayouts', 'sections', 'areaFormats']) || ![1,2].includes(t.schemaVersion) || t.nodeModelVersion!==20)
         fail('template');

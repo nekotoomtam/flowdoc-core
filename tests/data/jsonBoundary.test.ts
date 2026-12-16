@@ -17,3 +17,37 @@ it('rejects cycles and accessors without executing getters',()=>{
  const {t,q}=setup();q.data.cycle=q;expect(prepareGeneration(t,q).ok).toBe(false);delete q.data.cycle;
  let read=false;Object.defineProperty(q.data,'secret',{enumerable:true,get(){read=true;return 'secret';}});expect(prepareGeneration(t,q).ok).toBe(false);expect(read).toBe(false);
 });
+
+it('checks template properties before reading them and preserves the model error',()=>{
+ let reads=0;
+ const input=Object.defineProperty({},'nodeModelVersion',{enumerable:true,get(){reads++;return 20;}});
+ const result=validateTemplate(input);
+ expect(result.ok).toBe(false);
+ if(!result.ok)expect(result.issues[0]?.path).toBe('nodeModelVersion');
+ expect(reads).toBe(0);
+});
+it('rejects hidden, symbolic, sparse and accessor properties in template data',()=>{
+ const t=JSON.parse(readFileSync('fixtures/srs-basic/template.json','utf8'));
+ let reads=0;
+ for(const bad of [Object.defineProperty({},'x',{value:1}),{[Symbol('x')]:1},
+    Object.defineProperty({},'field',{enumerable:true,get(){reads++;return 1;}}),
+    Object.assign(Array(1),{'00':1}),Object.assign(Array(1),{extra:1}),[NaN],[] as unknown[]]){
+  if(Array.isArray(bad)&&bad.length===0)bad.push(bad);
+  const out=validateTemplate({...t,examples:bad});
+  expect(out.ok).toBe(false);
+  if(!out.ok)expect(out.issues[0]?.path).toBe('nodeModelVersion');
+ }
+ expect(reads).toBe(0);
+});
+it('accepts null-prototype JSON values and preserves detached frozen results',()=>{
+ const t=JSON.parse(readFileSync('fixtures/srs-basic/template.json','utf8'));
+ const empty=Object.create(null);
+ t.globalSchema={...t.globalSchema,fields:Object.assign(empty,t.globalSchema.fields)};
+ const v=validateTemplate(t),raw=validateTemplate(JSON.stringify(t));
+ expect(v.ok&&raw.ok).toBe(true);
+ if(v.ok&&raw.ok){
+  expect(v.value.fingerprint).toBe(raw.value.fingerprint);
+  expect(Object.isFrozen(v.value.definition.sections)).toBe(true);
+  expect(v.value.definition.sections).not.toBe(t.sections);
+ }
+});
