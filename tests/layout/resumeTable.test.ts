@@ -53,3 +53,41 @@ it('uses ordinary pagination for spans while measuring unchanged cells from this
  expect(cache.stats.replayedCuts).toBe(0);
  expect(cache.stats.reusedBlocks).toBeGreaterThan(0);
 });
+
+it('matches full geometry for shifted lines, replay, changed media, font, style and page size',async()=>{
+ const d=thaiTable(),cache=createBrowserLayoutCache(),pt=(value:number)=>({value,unit:'pt'});
+ const cell=d.nodes.row31c1;
+ cell.childIds.push('pic','rule');
+ d.nodes.pic={id:'pic',type:'image',props:{width:pt(45),height:pt(92),resourceId:'p',align:'center'}};
+ d.nodes.rule={id:'rule',type:'line',props:{color:'123456',thickness:pt(1.5),spaceAfter:pt(2)}};
+ d.nodes.row31c0t.children[0].text='หลายบรรทัดในช่องเดียว '.repeat(130);
+ d.nodes.row31c2t.children[0].text='สินค้า '.repeat(300);
+ d.nodes.row31c0.props.fillColor='DDFFEE';
+ d.nodes.row16c0.childIds=[];
+ d.nodes.row16c1.childIds=[];
+ d.nodes.row16c2.childIds=[];
+ const match=async(runtime=fakeRuntime)=>{
+  const result=await layoutBrowserPreview(d,runtime,undefined,undefined,cache);
+  expect(result).toEqual(await layoutBrowserPreview(d,runtime));
+  return result;
+ };
+ const first=await match();
+ expect(await match()).toEqual(first);
+ expect(cache.stats.replayedCuts).toBeGreaterThan(0);
+ d.nodes.pic.props.height=pt(110);
+ d.nodes.rule.props.thickness=pt(3);
+ await match();
+ d.styles.body.lineHeightPt=19.375;
+ d.book.page.orientation='landscape';
+ const other={...fakeRuntime,fontId:()=> 'wider',async shape(text:string){
+  const shaped=await fakeRuntime.shape(text);
+  for(const glyph of shaped.glyphs)glyph.advancePt=6.75;
+  return shaped;
+ }};
+ expect(await match(other)).not.toEqual(first);
+ d.book.page.orientation='portrait';
+ d.styles.body.lineHeightPt=18;
+ d.nodes.pic.props.height=pt(92);
+ d.nodes.rule.props.thickness=pt(1.5);
+ expect(await match()).toEqual(first);
+},30000);

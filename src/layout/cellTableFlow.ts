@@ -67,12 +67,49 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  if(!Number.isFinite(stroke)||stroke<0||stroke>1)throw new LayoutError(t.id,'Invalid spacing probe row stroke');
  if(stroke&&(headerCount||body.some(c=>c.rowSpan!==1||c.label)))throw new LayoutError(t.id,'Spacing probe requires ordinary unmerged rows without headers');
  const rowSpace=rowIds.map(()=>stroke);
- const geometry=()=>{const heights=rowIds.map(()=>0),ordered=[...body].sort((a,b)=>a.row+a.rowSpan-b.row-b.rowSpan||a.row-b.row||a.column-b.column);
-  for(const c of ordered.filter(c=>!c.label&&c.rowSpan===1))heights[c.row]=Math.max(heights[c.row]!, (c.lines.at(-1)?.offset??c.padding.top)+(c.lines.at(-1)?.line.heightPt??0)+c.padding.bottom);
+ const planCache=runtime.browserCache&&!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
+  body.every(c=>c.rowSpan===1)?runtime.browserCache:undefined;
+ // The grid already visits rows in order. Within an unmerged row only
+ // the maximum matters. Retain the full solver for non-independent rows.
+ const independent=!!planCache&&body.every(c=>c.colSpan===1);
+ const cellHeight=(c:Cell)=>(c.lines.at(-1)?.offset??c.padding.top)+(c.lines.at(-1)?.line.heightPt??0)+c.padding.bottom;
+ const fullGeometry=()=>{const heights=rowIds.map(()=>0),ordered=independent?body:[...body].sort((a,b)=>a.row+a.rowSpan-b.row-b.rowSpan||a.row-b.row||a.column-b.column);
+  for(const c of ordered.filter(c=>!c.label&&c.rowSpan===1))heights[c.row]=Math.max(heights[c.row]!,cellHeight(c));
   for(const c of ordered.filter(c=>!c.label&&c.rowSpan>1)){const need=(c.lines.at(-1)?.offset??c.padding.top)+(c.lines.at(-1)?.line.heightPt??0)+c.padding.bottom,have=heights.slice(c.row,c.row+c.rowSpan).reduce((a,b)=>a+b,0);if(need>have)heights[c.row+c.rowSpan-1]!+=need-have;}
   for(let i=0;i<heights.length;i++)heights[i]!+=rowSpace[i]!;
   for(const c of ordered.filter(c=>c.label)){const start=heights.slice(0,c.row).reduce((a,b)=>a+b,0),need=Math.max(0,c.label!.windowFrom-start)+labelHeight(c),have=heights.slice(c.row,c.row+c.rowSpan).reduce((a,b)=>a+b,0);if(need>have)heights[c.row+c.rowSpan-1]!+=need-have;}
   const ys=[0];for(const h of heights)ys.push(ys.at(-1)!+h);return {heights,ys};
+ };
+ // This state lives for one pagination pass, after image omission. Only
+ // line carries (including replayed ones) can change an independent row.
+ let current:ReturnType<typeof fullGeometry>|undefined;
+ const shiftedRows=new Set<number>();
+ const geometry=()=>{
+  if(!independent)return fullGeometry();
+  if(!current)return current=fullGeometry();
+  if(!shiftedRows.size)return current;
+  const {heights,ys}=current;
+  let start=heights.length;
+  for(const row of shiftedRows){
+   let height=0;
+   for(const c of cellsByRow.get(row)!)height=Math.max(height,cellHeight(c));
+   if(height!==heights[row]){heights[row]=height;start=Math.min(start,row);}
+  }
+  shiftedRows.clear();
+  // Preserve the exact addition order, including at fractional page cuts.
+  for(let row=start;row<heights.length;row++)ys[row+1]=ys[row]!+heights[row]!;
+  return current;
+ };
+ // Search only the ordered body. Keep the original epsilon and clipping
+ // tests in paint, which also handles partially visible and empty rows.
+ const bodyBound=(ys:number[],y:number,end:boolean)=>{
+  let lo=0,hi=body.length;
+  while(lo<hi){
+   const mid=Math.floor((lo+hi)/2),row=body[mid]!.row;
+   if(end?ys[row]!<y:ys[row+1]!<=y)lo=mid+1;
+   else hi=mid;
+  }
+  return lo;
  };
  const paintedCells=new Set<string>();
  const paint=(list:Cell[],ys:number[],from:number,to:number,at:number,sharedTop=false,header=false)=>{
@@ -82,7 +119,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    const side:TableBorderSide=axis==='v'?Math.abs(fixed-s.left)<eps?'left':Math.abs(fixed-s.left-xs.at(-1)!)<eps?'right':'insideVertical':Math.abs(fixed-at)<eps?(sharedTop?'headerBottom':'top'):Math.abs(fixed-(at+to-from))<eps?(header&&body.length?'headerBottom':'bottom'):'insideHorizontal';
    const stroke=resolveTableStroke(t,side);if(stroke.style==='none')return;
    const key=axis+':'+fixed.toFixed(6),e=edges.get(key)??{axis,fixed,segments:[],stroke};e.segments.push([a,b]);edges.set(key,e);};
-  for(const c of list){const start=ys[c.row]!,end=ys[c.row+c.rowSpan]!,lo=Math.max(start,from),hi=Math.min(end,to);if(hi-lo<=eps)continue;
+  const windowed=independent&&list===body;
+  const begin=windowed?bodyBound(ys,from,false):0,limit=windowed?bodyBound(ys,to,true):list.length;
+  for(let i=begin;i<limit;i++){const c=list[i]!,start=ys[c.row]!,end=ys[c.row+c.rowSpan]!,lo=Math.max(start,from),hi=Math.min(end,to);if(hi-lo<=eps)continue;
    paintedCells.add(c.id);const x=s.left+xs[c.column]!,right=s.left+xs[c.column+c.colSpan]!,top=at+lo-from,bottom=at+hi-from;
    if(c.fillColor)s.fill?.(x,top,right-x,bottom-top,c.fillColor,c.id);
    if(!sharedTop||lo>from+eps)edge('h',top,x,right);edge('h',bottom,x,right);edge('v',x,top,bottom);edge('v',right,top,bottom);
@@ -114,8 +153,6 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  // The cut planner may inspect the row just beyond the available height. A
  // proof row containing later ink also guards the trailing-padding decision.
  // Replay paints current content and strokes; it never reuses drawing output.
- const planCache=runtime.browserCache&&!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
-  body.every(c=>c.rowSpan===1)?runtime.browserCache:undefined;
  const rowMetrics=planCache?rowIds.map((id,row)=>JSON.stringify([
   (d.nodes[id] as TableRow).props.allowBreak,
   cellsByRow.get(row)?.map(c=>[c.column,c.colSpan,c.padding.top,c.padding.bottom,c.lines.map(l=>l.line.heightPt)])
@@ -136,7 +173,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   const saved=canReplay?prior?.cuts[cuts.length]:undefined;
   if(saved&&saved.requiredRows<=equalRows&&saved.from===from&&saved.capacity===capacity&&saved.header===hh){
    for(const shift of saved.shifts){
-    for(const line of body[shift.cell]!.lines.slice(shift.line))line.offset+=shift.delta;
+    const cell=body[shift.cell]!;
+    for(const line of cell.lines.slice(shift.line))line.offset+=shift.delta;
+    if(independent)shiftedRows.add(cell.row);
    }
    if(saved.shifts.length)g=geometry();
    if(hh)drawHeader();
@@ -263,7 +302,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    for(const c of body){const base=g.ys[c.row]!;const index=c.lines.findIndex(l=>!l.drawn&&base+l.offset<cut+c.padding.top-eps&&base+l.offset+l.line.heightPt+c.padding.bottom>cut+eps);
     if(index>=0){const delta=cut+c.padding.top-base-c.lines[index]!.offset;
      if(planCache&&guard>=0)shifts.push({cell:body.indexOf(c),line:index,delta});
-     for(const l of c.lines.slice(index))l.offset+=delta;shifted=true;g=geometry();}}
+     for(const l of c.lines.slice(index))l.offset+=delta;
+     if(independent)shiftedRows.add(c.row);
+     shifted=true;g=geometry();}}
   }
   // Do not paint the empty start of a row whose content all moved forward.
   // Keep the layout cut unchanged: only the visible border/fill ends earlier.
@@ -273,7 +314,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    const start=g.ys[row]!,end=g.ys[row+1]!;
    if(start>=paintTo-eps||end<=from+eps)continue;
    if(start<from-eps)break;
-   const active=body.filter(c=>c.row<=row&&c.row+c.rowSpan>row);
+   const active=independent?(cellsByRow.get(row)??[]):body.filter(c=>c.row<=row&&c.row+c.rowSpan>row);
    if(active.some(c=>!c.label&&(c.row!==row||c.rowSpan!==1)))break;
    if(active.some(c=>c.label&&start-Math.max(from,g.ys[c.row]!)<labelHeight(c)-eps))break;
    const lines=active.filter(c=>!c.label).flatMap(c=>c.lines.map(l=>({l,y:start+l.offset})));
