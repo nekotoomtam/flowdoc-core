@@ -39,6 +39,8 @@ const maxGroups=8192,maxBytes=32*1024*1024;
 // Scoped to one editor Worker. Store serialized values so later layout or
 // preview consumers cannot mutate another revision's measurements.
 export class BrowserLayoutCache {
+ constructor(readonly reusePages=false){}
+ lastTableEdit:{pages:number;reused:number;patched:boolean;measured:number}|undefined;
  private lines=new Map<string,Group>();
  private scan:Scan|undefined;
  private bytes=0;
@@ -132,12 +134,12 @@ export class BrowserLayoutCache {
   const cost=256+rows.reduce((n,row)=>n+64+row.length*2,0)+
    cuts.reduce((n,cut)=>n+208+cut.shifts.length*96,0);
   const limit=4*1024*1024;
-  if(cost>limit)return;
+  if(cost>limit)return false;
   const evict=(id:string)=>{
    this.totalPlanBytes-=this.planBytes.get(id)??0;this.planBytes.delete(id);this.plans.delete(id);
   };
   evict(tableId);
   while(this.plans.size&&this.totalPlanBytes+cost>limit)evict(this.plans.keys().next().value!);
-  this.plans.set(tableId,{rows,cuts});this.planBytes.set(tableId,cost);this.totalPlanBytes+=cost;
+  this.plans.set(tableId,{rows,cuts});this.planBytes.set(tableId,cost);this.totalPlanBytes+=cost;return true;
  }
 }

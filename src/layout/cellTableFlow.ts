@@ -12,16 +12,28 @@ import type {Issue} from '../result.js';
 import {LayoutError} from './textFlow.js';
 import {FormatStop,formatCursor} from './formatLayout.js';
 import type {TextRuntime} from './textFlow.js';
-export interface CellTablePageSink {bounded?:boolean;omitImage?(nodeId:string):boolean;warn?(issue:Issue):void;top:number;bottom:number;nextCapacity?:number;left:number;availableWidth:number;y:number;fill?(x:number,y:number,width:number,height:number,color:string,nodeId:string):void;nextPage():void;emitItem(item:MeasuredCellItem,x:number,y:number,width:number):void;border(x1:number,y1:number,x2:number,y2:number,nodeId:string,stroke?:ResolvedStroke):void}
-interface Cell extends GridCell {fillColor?:string|undefined;padding:PaddingPt;contentWidth:number;lines:{line:MeasuredCellItem;offset:number;drawn:boolean}[];label?:{first:MeasuredCellItem[];continuation:()=>Promise<MeasuredCellItem[]>;active:MeasuredCellItem[];shown:boolean;windowFrom:number}}
+// A private Browser Worker may share unpositioned cell measurements.
+// The solver always clones mutable offsets and drawn flags before painting.
+export interface TablePass {
+ table:Table;reused:number;cells?:Cell[];recorded?:boolean;
+ capture?:(cells:Cell[],xs:number[],left:number)=>void;
+ previous?:{draw:import('../pdf/drawContract.js').DrawDocument;row:number};
+ done?:boolean;
+}
+export interface CellTablePageSink {
+ pass?:TablePass;reusePage?(page:number,tail:boolean):boolean;
+ bounded?:boolean;omitImage?(nodeId:string):boolean;warn?(issue:Issue):void;top:number;bottom:number;nextCapacity?:number;left:number;availableWidth:number;y:number;fill?(x:number,y:number,width:number,height:number,color:string,nodeId:string):void;nextPage():void;emitItem(item:MeasuredCellItem,x:number,y:number,width:number):void;border(x1:number,y1:number,x2:number,y2:number,nodeId:string,stroke?:ResolvedStroke):void}
+export interface Cell extends GridCell {fillColor?:string|undefined;padding:PaddingPt;contentWidth:number;lines:{line:MeasuredCellItem;offset:number;drawn:boolean}[];label?:{first:MeasuredCellItem[];continuation:()=>Promise<MeasuredCellItem[]>;active:MeasuredCellItem[];shown:boolean;windowFrom:number}}
 const eps=1e-6;
 export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRuntime,s:CellTablePageSink):Promise<void>{
- const grid=resolveTableGrid(t,d.nodes),widths=t.columns.map(c=>toPt(c.width));
+ const pass=s.pass?.table===t?s.pass:undefined;
+ const grid=pass?.cells?undefined:resolveTableGrid(t,d.nodes);
+ const widths=t.columns.map(c=>toPt(c.width));
  if(widths.some(w=>w<=0)||widths.reduce((a,b)=>a+b,0)>s.availableWidth+eps)throw new LayoutError(t.id,'Table columns exceed available content width');
  const xs=[0];for(const w of widths)xs.push(xs.at(-1)!+w);
  const labelIds=new Set((t.rowGroups??[]).flatMap(g=>g.groupLabel?[g.groupLabel.cellId]:[]));
- const cells:Cell[]=[];
- for(const c of grid.cells){if(runtime.checkpoint)await runtime.checkpoint();const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
+ const cells:Cell[]=pass?.cells??[];
+ if(grid)for(const c of grid.cells){if(runtime.checkpoint)await runtime.checkpoint();const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected cell');
   const probe=nativeTableProbe(t.id,n,runtime),padding=probe.padding,contentWidth=xs[c.column+c.colSpan]!-xs[c.column]!-padding.left-padding.right;
   if(Object.values(padding).some(v=>!Number.isFinite(v)||v<0))throw new LayoutError(c.id,'Invalid converted cell padding');
   if(!Number.isFinite(contentWidth)||contentWidth<=0)throw new LayoutError(c.id,'Cell padding leaves no content width');
@@ -72,6 +84,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  // The grid already visits rows in order. Within an unmerged row only
  // the maximum matters. Retain the full solver for non-independent rows.
  const independent=!!planCache&&body.every(c=>c.colSpan===1);
+ if(independent)pass?.capture?.(cells,xs,s.left);
  const cellHeight=(c:Cell)=>(c.lines.at(-1)?.offset??c.padding.top)+(c.lines.at(-1)?.line.heightPt??0)+c.padding.bottom;
  const fullGeometry=()=>{const heights=rowIds.map(()=>0),ordered=independent?body:[...body].sort((a,b)=>a.row+a.rowSpan-b.row-b.rowSpan||a.row-b.row||a.column-b.column);
   for(const c of ordered.filter(c=>!c.label&&c.rowSpan===1))heights[c.row]=Math.max(heights[c.row]!,cellHeight(c));
@@ -112,6 +125,19 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   return lo;
  };
  const paintedCells=new Set<string>();
+ // Advance the carried line state without emitting any paint on an
+ // unchanged page. Keep the same clipping tests as the painter.
+ const consume=(ys:number[],from:number,to:number)=>{
+  const end=bodyBound(ys,to,true);
+  for(let i=bodyBound(ys,from,false);i<end;i++){
+   const c=body[i]!,start=ys[c.row]!;
+   if(Math.min(ys[c.row+1]!,to)-Math.max(start,from)<=eps)continue;
+   for(const l of c.lines){
+    const y=start+l.offset;
+    if(y>=from-eps&&y+l.line.heightPt<=to+eps)l.drawn=true;
+   }
+  }
+ };
  const paint=(list:Cell[],ys:number[],from:number,to:number,at:number,sharedTop=false,header=false)=>{
   // Union collinear edges: shared or partially shared cell edges are stroked once.
   const edges=new Map<string,{axis:'h'|'v';fixed:number;segments:[number,number][];stroke:ResolvedStroke}>();
@@ -152,12 +178,16 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
  if(!rowIds.length||geometry().ys.at(-1)!<=eps){if(s.y+headerHeight>s.bottom+eps)s.nextPage();if(headerCount)drawHeader();return;}
  // The cut planner may inspect the row just beyond the available height. A
  // proof row containing later ink also guards the trailing-padding decision.
- // Replay paints current content and strokes; it never reuses drawing output.
- const rowMetrics=planCache?rowIds.map((id,row)=>JSON.stringify([
+ // Regular cut replay always paints current ink. A certified Worker
+ // edit can also reuse drawing output outside its dependency interval.
+ const metric=(id:string,row:number)=>JSON.stringify([
   (d.nodes[id] as TableRow).props.allowBreak,
   cellsByRow.get(row)?.map(c=>[c.column,c.colSpan,c.padding.top,c.padding.bottom,c.lines.map(l=>l.line.heightPt)])
- ])):undefined;
+ ]);
  const prior=planCache?.previous(t.id);
+ const changed=pass?.previous?.row;
+ const rowMetrics=prior&&changed!==undefined?prior.rows.slice():planCache?rowIds.map(metric):undefined;
+ if(rowMetrics&&changed!==undefined)rowMetrics[changed]=metric(rowIds[changed]!,changed);
  let equalRows=0;
  if(prior&&rowMetrics)while(equalRows<rowMetrics.length&&equalRows<prior.rows.length&&prior.rows[equalRows]===rowMetrics[equalRows])equalRows++;
  // A page needs only rows through its capacity and proof that later
@@ -211,6 +241,14 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   const resume=restartRow!==undefined&&restartRow>=suffix&&restartRow===saved?.restartRow;
   if(saved&&((canReplay&&saved.requiredRows<=equalRows)||resume)&&
      saved.from===from&&saved.capacity===capacity&&saved.header===hh){
+   // The previous plan belongs to the exact prior draw. At a clean
+   // boundary past the edit the remainder is identical, including the
+   // trailing roots, provided the next global command id also matches.
+   if(resume&&pass?.previous&&restartRow!>pass.previous.row&&s.reusePage?.(cuts.length,true)){
+    pass.recorded=planCache!.save(t.id,rowMetrics!,cuts.concat(prior!.cuts.slice(cuts.length)));
+    pass.done=true;
+    return;
+   }
    if(resume){canReplay=true;equalRows=rowIds.length;}
    for(const shift of saved.shifts){
     const cell=body[shift.cell]!;
@@ -219,7 +257,9 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
    }
    if(saved.shifts.length)g=geometry();
    if(hh)drawHeader();
-   paint(body,g.ys,from,saved.paintTo,s.y,hh>0);
+   if(pass?.previous&&saved.requiredRows<=pass.previous.row&&s.reusePage?.(cuts.length,false)){
+    consume(g.ys,from,saved.paintTo);
+   }else paint(body,g.ys,from,saved.paintTo,s.y,hh>0);
    s.y+=saved.cut-from;from=saved.cut;first=false;
    cuts.push(saved);planCache!.stats.replayedCuts++;s.nextPage();continue;
   }
@@ -377,5 +417,8 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   if(from<g.ys.at(-1)!-eps){if(s.bounded)stop();s.nextPage();}
  }
  if(body.some(c=>c.lines.some(l=>!l.drawn)))throw new LayoutError(t.id,'Merged table left pending content');
- if(rowMetrics&&cuts.length)planCache!.save(t.id,rowMetrics,cuts);
+ if(rowMetrics&&cuts.length){
+  const saved=planCache!.save(t.id,rowMetrics,cuts);
+  if(pass)pass.recorded=saved;
+ }
 }

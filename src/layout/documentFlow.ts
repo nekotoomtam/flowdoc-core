@@ -29,7 +29,7 @@ import { measureText } from './measureText.js';
 import type { MeasuredLine } from './measureText.js';
 import type { PdfImageMetadata } from '../pdf/streamResources.js';
 const epsilon = 1e-6;
-export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
+export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
     const warnings: Issue[] = [];
     const omittedNodeIds=new Set<string>();
     let fixed:{instance:FormatInstance;start:number;end:number}|undefined;
@@ -188,7 +188,25 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             // The page clip and the available width remain in section coordinates.
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
-            await cellTableFlow(d, t, runtime, {bounded, omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
+            await cellTableFlow(d, t, runtime, {bounded,
+                ...(bounds?.tablePass?.table===t?{pass:bounds.tablePass}:{}),
+                reusePage(index,tail){
+                    const pass=bounds?.tablePass,prior=pass?.previous?.draw.pages;
+                    if(!pass||!prior||index!==pages.length-1||current.commands.length||
+                        prior[index]?.commands[0]?.id!=='run-'+serial)return false;
+                    // Page numbering is assigned after layout. Never assign it
+                    // into a page shell held by an earlier revision.
+                    const limit=tail?prior.length:index+1;
+                    pages.pop();
+                    for(let i=index;i<limit;i++){
+                        current={...prior[i]!};
+                        serial+=current.commands.length;
+                        pages.push(current);
+                        pass.reused++;
+                    }
+                    return true;
+                },
+                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
                 fill(xPt, yPt, widthPt, heightPt, color, nodeId) { current.fills ??= []; current.fills.push({ xPt, yPt, widthPt, heightPt, color, nodeId }); },
                 emitItem, border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke=resolveTableStroke(t,'insideHorizontal')) {
                     if(!legacyTableStrokeGeometry(t)){
@@ -416,7 +434,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         while(position<section.rootIds.length||fi<instances.length){
             if(ending?.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
             const f=instances[fi];
-            if(!f||f.rootStartIndex!==position){await renderRoot(section.rootIds[position++]!);continue;}
+            if(!f||f.rootStartIndex!==position){
+                await renderRoot(section.rootIds[position++]!);
+                if(bounds?.tablePass?.done)break;
+                continue;
+            }
             fi++;
             if(f.sizing.mode==='auto'){for(const id of f.rootIds)await renderRoot(id);position+=f.rootIds.length;continue;}
             if(pendingBreak){if(y>top+epsilon)nextPage();pendingBreak=false;}

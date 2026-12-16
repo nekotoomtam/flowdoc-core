@@ -6,6 +6,10 @@ import type {Result} from '../result.js';
 import {freeze,own,text} from '../template/checks.js';
 import type {ValidatedTemplate} from '../template/types.js';
 
+type Stamp={token:object;fields:ReadonlySet<string>;parent?:object;changed?:string};
+const stamps=new WeakMap<ResolvedDocument,Stamp>();
+export const compositionStamp=(doc:ResolvedDocument)=>stamps.get(doc);
+
 type Slots=Map<string,string[]>;
 type Base={
   template:ValidatedTemplate;
@@ -104,7 +108,10 @@ function replaceText(base:Base,input:PreparedInput):ResolvedDocument|undefined{
     nodes[id]=Object.freeze({...block,children});
   }
   Object.freeze(nodes);
-  return Object.freeze({...base.document,nodes});
+  const document=Object.freeze({...base.document,nodes});
+  const prior=stamps.get(base.document)!;
+  stamps.set(document,{fields:prior.fields,token:{},parent:prior.token,...(change.ids.length===1?{changed:change.ids[0]!}:{})});
+  return document;
 }
 
 // Browser Worker only. Own the structured-cloned draft for one open session.
@@ -128,6 +135,9 @@ export function createBrowserComposer(){
     const slots=dependencies(template,input,result.value);
     if(slots){
       freeze(template.definition);
+      const fields=new Set<string>();
+      for(const ids of slots.values())if(ids.length===1)fields.add(ids[0]!);
+      stamps.set(result.value,{token:{},fields});
       base={template:{...template},input:structuredClone(input),document:freeze(result.value),slots};
     }
     return result;

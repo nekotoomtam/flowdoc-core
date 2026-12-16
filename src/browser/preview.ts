@@ -15,7 +15,9 @@ export {scriptSpans} from '../runtime/scriptSpans.js';
 export {decodeShape} from '../runtime/decodeShape.js';
 
 import {BrowserLayoutCache} from '../layout/browserLayoutCache.js';
-export function createBrowserLayoutCache(){return new BrowserLayoutCache();}
+import {tablePreview} from './tablePreview.js';
+// Opt in only for a private Worker session with stable fonts and read-only output.
+export function createBrowserLayoutCache(options?:{reusePages:boolean}){return new BrowserLayoutCache(options?.reusePages);}
 
 // The host owns its font runtime. Yield on cache hits as well as native calls
 // so the worker can process newer input while finishing a long document.
@@ -39,14 +41,27 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
   const finishScan=runtime.browserCache?.beginScan();
   let completed=false;
   try{
+    signal?.throwIfAborted();
+    if(browserCache)browserCache.lastTableEdit=undefined;
+    const edit=runtime.browserCache?.reusePages&&!Object.keys(images).length
+      ?await tablePreview(document,base,runtime,runtime.browserCache,onPageClosed):undefined;
+    signal?.throwIfAborted();
+    if(edit?.patched){
+      edit.commit(edit.patched);
+      completed=true;
+      return edit.patched;
+    }
     const draw=await documentFlow(document,runtime,images,{
+      ...(edit?{tablePass:edit.pass}:{}),
       maxPages:2000,signal,...(onPageClosed?{onPageClosed}:{}),
     });
     const anchors=indexDestinations(document,draw);
     await fillContentsNumbers(draw,anchors,runtime,true);
     await fillPageFields(draw,runtime);
     resolveLinkGeometry(document,draw,anchors);
-    completed=!signal?.aborted;
+    signal?.throwIfAborted();
+    edit?.commit(draw);
+    completed=true;
     return draw;
   }finally{finishScan?.(completed);cache.dispose();}
 }
