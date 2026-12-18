@@ -6,7 +6,33 @@ export const text=(v:unknown):v is string=>typeof v==='string'&&v.isWellFormed()
 export const own=(v:object,k:PropertyKey)=>Object.hasOwn(v,k);
 export const issue=(code:string,path:string,message='Invalid or unsupported value'):Issue=>({code,path,message});
 export function freeze<T>(v:T):T {if(v&&typeof v==='object'){for(const x of Object.values(v))freeze(x);Object.freeze(v);}return v;}
-export function canonical(v:unknown):string {if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';if(object(v))return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';return JSON.stringify(v);}
+/** Input has passed isJson. Flush between complete JSON tokens so UTF-8 encoding
+ * never sees half of a surrogate pair. A single long string may exceed the target. */
+export function writeCanonicalJson(input:unknown,write:(chunk:string)=>void):void{
+ let chunk='';
+ function emit(token:string){
+  chunk+=token;
+  if(chunk.length>=16384){write(chunk);chunk='';}
+ }
+ function visit(value:unknown):void{
+  if(Array.isArray(value)){
+   emit('[');
+   for(let i=0;i<value.length;i++){if(i)emit(',');visit(value[i]);}
+   emit(']');
+  }else if(object(value)){
+   emit('{');
+   let first=true;
+   for(const k of Object.keys(value).sort()){
+    if(!first)emit(',');
+    first=false;
+    emit(JSON.stringify(k));emit(':');visit(value[k]);
+   }
+   emit('}');
+  }else emit(JSON.stringify(value));
+ }
+ visit(input);
+ if(chunk)write(chunk);
+}
 // Parsed-object callers still have to supply JSON values, not getters, sparse arrays,
 // cycles or class instances. Read descriptors before reading property values.
 export function isJson(input:unknown):boolean {

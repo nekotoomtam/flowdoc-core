@@ -3,7 +3,7 @@ import { validateNumbering } from './pageNumbering.js';
 import {normalizeOutputName} from './outputName.js';
 import {isFormatSizing} from './formatSizing.js';
 import { createHash } from 'node:crypto';
-import { object, keys, name, own, isJson, issue, canonical, freeze } from './checks.js';
+import { object, keys, name, own, isJson, issue, writeCanonicalJson, freeze } from './checks.js';
 import { validateSchemas } from './validateSchemas.js';
 import { validatePageSections } from './pageSections.js';
 import { validatePageBand } from './pageBands.js';
@@ -67,7 +67,9 @@ export function validateOwnedTemplate(input: unknown): Result<ValidatedTemplate>
         fail('examples');
     if (issues.length)
         return { ok: false, issues, warnings: [] };
-    const fingerprint = createHash('sha256').update(canonical(t)).digest('hex'), names = new Set<string>();
+    const hash = createHash('sha256');
+    writeCanonicalJson(t,chunk=>hash.update(chunk));
+    const fingerprint = hash.digest('hex'), names = new Set<string>();
     for (const [i, e] of t.examples.entries()) {
         if (!object(e) || !keys(e, ['name', 'request']) || !name(e.name) || names.has(e.name)) {
             fail(`examples[${i}]`);
