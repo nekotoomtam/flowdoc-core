@@ -30,7 +30,7 @@ import type { MeasuredLine } from './measureText.js';
 import type { PdfImageMetadata } from '../pdf/streamResources.js';
 const epsilon = 1e-6;
 export type TableProgress={closedPages:number;tableId:string;measuredRows:number;retainedRows:number};
-export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{pauseTable?:(progress:TableProgress)=>Promise<void>;tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
+export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{rows?:{start?:import('./slicedPreview.js').PageCursor;hasMore:boolean;save:(point:import('./slicedPreview.js').PageCursor)=>void;exhausted:()=>never};pauseTable?:(progress:TableProgress)=>Promise<void>;tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
     const warnings: Issue[] = [];
     const omittedNodeIds=new Set<string>();
     let fixed:{instance:FormatInstance;start:number;end:number}|undefined;
@@ -72,7 +72,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
     const pageFieldSlots: PageFieldSlot[] = [];
     let hideNumbers = false;
     const pages: DrawPage[] = [];
-    let current!: DrawPage, y = top, serial = 0;
+    let current!: DrawPage, y = top, serial = bounds?.rows?.start?.serial??0;
     let imagePlacements=0;
     const addImage=(image:DrawImage)=>{
         bounds?.signal?.throwIfAborted();
@@ -190,6 +190,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
             await cellTableFlow(d, t, runtime, {bounded,
+                ...(bounds?.rows?{source:{...bounds.rows,save:point=>bounds.rows!.save({...point,serial,page:pages.length})}}:{}),
                 ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
                     bounds.signal?.throwIfAborted();
                     await bounds.pauseTable!({closedPages:pages.length-1,tableId:t.id,measuredRows,retainedRows});
@@ -233,7 +234,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             continue;
         hideNumbers = "numbering" in section && section.numbering?.visibility === 'hide';
         sectionId = section.sectionId;
-        sectionPageIndex = 0;
+        sectionPageIndex = bounds?.rows?.start?.page??0;
         cover = section.role === 'cover';
         pageRole = cover ? 'cover' : section.sourceKind === 'blank' ? 'blank' : 'body';
         setPage(section.page);
@@ -278,6 +279,10 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 if (modes[`${k}Mode`] !== 'continuation') bands[k] = await measure(b, 'first');
                 if (modes[`${k}Mode`] !== 'first') continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, 'continuation');
             }
+        // Preserve absolute indexes for bindings and the page limit. These
+        // shells contain no drawing data and never become current.
+        if(bounds?.rows?.start)while(pages.length<sectionPageIndex)
+            pages.push({widthPt,heightPt,backgroundColor:'FFFFFF',sectionId,commands:[]});
         nextPage();
         let pendingBreak = false;
         let previousRoot:string|undefined;

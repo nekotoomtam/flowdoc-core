@@ -334,3 +334,24 @@ it('keeps only the adjacent table pages, stops early and regenerates a discarded
  expect(await drawPageWindow(d,fakeRuntime,1,signal)).toBeUndefined();
  await expect(drawPageWindow(d,fakeRuntime,1,AbortSignal.abort())).rejects.toThrow();
 });
+
+it('resumes from a partial row with absolute geometry and run order, including a short tail',async()=>{
+ const d=plainTable(),signal=new AbortController().signal;
+ for(const id of Object.keys(d.nodes))if(id!=='table'&&!id.startsWith('row'))delete d.nodes[id];
+ d.nodes.row7c0t.children[0].text='หลายบรรทัด\n'.repeat(65)+'จบ';
+ const reference=await documentFlow(d,fakeRuntime);
+ let start;
+ const ink=({pageNumbering,countedPageNumber,...rest})=>rest;
+ for(let i=0;i<reference.pages.length;i++){
+  const local=structuredClone(d);
+  local.nodes.table.rowIds=local.nodes.table.rowIds.slice(start?.row??0);
+  const part=await drawPageWindow(local,fakeRuntime,i,signal,{start,hasMore:false,last:i});
+  expect(ink(part!.draw.pages[i])).toEqual(ink(reference.pages[i]));
+  expect(part!.more).toBe(i+1<reference.pages.length);
+  start=part!.cursors![0];
+  if(part!.more)expect(start.page).toBe(i+1);
+ }
+ const tiny=structuredClone(d);
+ tiny.nodes.table.rowIds.length=1;
+ await expect(drawPageWindow(tiny,fakeRuntime,0,signal,{hasMore:true,last:0})).rejects.toBeDefined();
+});

@@ -45,13 +45,15 @@ export async function layoutPreviewInSlices(
 // Cross-page finalizers and export always require the ordinary full layout.
 export type PreviewWindow={draw:DrawDocument;first:number;index:number;more:boolean};
 
-function windowEligible(d:ResolvedDocument){
+export type PageCursor=import('./cellTableFlow.js').TableCursor&{page:number;serial:number};
+type SourceRange={start?:PageCursor;hasMore:boolean;last:number};
+function windowEligible(d:ResolvedDocument,range?:SourceRange){
  const section=d.sections?.[0];
  if(d.sections?.length!==1||!section||section.header||section.footer||section.endingArea||
     d.formatInstances?.length||section.role==='cover')return false;
  const table=d.nodes[section.rootIds[0]??''];
  if(table?.type!=='table'||table.props.headerRowCount||table.props.repeatHeaderRows||
-    table.rowGroups?.length||table.rowIds.length<100)return false;
+    table.rowGroups?.length||table.rowIds.length<(range?1:100))return false;
  for(const id in d.nodes){
   const n=d.nodes[id]!;
   if(n.type==='text-block'){
@@ -66,13 +68,17 @@ function windowEligible(d:ResolvedDocument){
 }
 
 export async function drawPageWindow(d:ResolvedDocument,runtime:Parameters<typeof documentFlow>[1],
- index:number,signal:AbortSignal):Promise<PreviewWindow|undefined>{
+ index:number,signal:AbortSignal,range?:SourceRange):Promise<(PreviewWindow&{cursors?:PageCursor[]})|undefined>{
  signal.throwIfAborted();
- if(!Number.isSafeInteger(index)||index<0||index>=2000||!windowEligible(d))return;
- const first=Math.max(0,index-1),stop=Symbol('preview window complete');
+ if(!Number.isSafeInteger(index)||index<0||index>=2000||!windowEligible(d,range))return;
+ if(range&&(index!==(range.start?.page??0)||!Number.isInteger(range.last)||range.last<index||range.last>=2000))return;
+ const cursors:PageCursor[]=[];
+ const first=range?index:Math.max(0,index-1),stop=Symbol('preview window complete');
  let partial:DrawDocument|undefined;
  try{
   const draw=await documentFlow(d,runtime,{},{
+   ...(range?{rows:{...range,save(cursor:PageCursor){cursors.push(cursor);},
+    exhausted():never{throw moreSource;}}}:{}),
    maxPages:2000,signal,async pauseTable(){signal.throwIfAborted();},
    onPageClosed({pages}){
     signal.throwIfAborted();
@@ -81,21 +87,23 @@ export async function drawPageWindow(d:ResolvedDocument,runtime:Parameters<typeo
      const {widthPt,heightPt,backgroundColor,sectionId}=pages[last]!;
      pages[last]={widthPt,heightPt,backgroundColor,commands:[],...(sectionId?{sectionId}:{})};
     }
-    if(last===index+1){partial={pages};throw stop;}
+    if(last===(range?.last??index+1)){partial={pages};throw stop;}
    }
   });
   if(index>=draw.pages.length)return;
-  return {draw,first,index,more:false};
+  return {draw,first,index,more:false,...(range?{cursors}:{})};
  }catch(error){
   if(error!==stop||!partial)throw error;
-  return {draw:partial,first,index,more:true};
+  return {draw:partial,first,index,more:true,...(range?{cursors}:{})};
  }
 }
 
-export async function layoutPreviewWindow(d:ResolvedDocument,resources:ExportResources,index:number,signal:AbortSignal){
+const moreSource=Symbol('row lookahead required');
+export async function layoutPreviewWindow(d:ResolvedDocument,resources:ExportResources,index:number,signal:AbortSignal,range?:SourceRange){
  signal.throwIfAborted();
  if(validateResolvedDocument(d).length)return;
  const session=createTextRuntime(resources,signal),runtime=cacheTextRuntime(session);
- try{return await drawPageWindow(d,runtime,index,signal);}
+ try{return await drawPageWindow(d,runtime,index,signal,range);}
+ catch(error){if(error===moreSource)return {needRows:true as const};throw error;}
  finally{runtime.dispose();await session.close();}
 }
