@@ -1,6 +1,6 @@
 import {drawPageWindow} from '../../src/layout/slicedPreview.js';
 import {expect,it} from 'vitest';
-import {createBrowserLayoutCache,layoutBrowserPreview} from '../../src/browser/preview.js';
+import {createBrowserLayoutCache,layoutBrowserOpening,layoutBrowserPreview} from '../../src/browser/preview.js';
 import {columnDocument,columnTemplate} from '../helpers/bodyColumns.js';
 import {imageId} from '../docx/imageFixtures.js';
 import {mergedDoc} from '../helpers/merged.js';
@@ -354,4 +354,51 @@ it('resumes from a partial row with absolute geometry and run order, including a
  const tiny=structuredClone(d);
  tiny.nodes.table.rowIds.length=1;
  await expect(drawPageWindow(tiny,fakeRuntime,0,signal,{hasMore:true,last:0})).rejects.toBeDefined();
+});
+
+
+function openingDocument(){
+ const d=plainTable();
+ for(const id of Object.keys(d.nodes))if(id!=='table'&&!id.startsWith('row'))delete d.nodes[id];
+ return d;
+}
+
+it.each([false,true])('continues the browser opening without revisiting measured rows (split=%s)',async split=>{
+ const doc=openingDocument();
+ if(split)doc.nodes.row7c0t.children[0].text='หลายบรรทัด\\n'.repeat(65)+'จบ';
+ const full=await layoutBrowserPreview(doc,fakeRuntime);
+ const signals=new AbortController();
+ const waiting=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+ const steps:number[]=[],pages:unknown[]=[];
+ const run=layoutBrowserOpening(doc,fakeRuntime,signals.signal,async(draw,step)=>{
+  expect(draw.pages.length).toBe(step.closedPages);
+  steps.push(step.measuredRows);
+  pages.push(structuredClone(draw.pages.at(-1)));
+  if(step.closedPages===1){waiting.resolve();await resume.promise;}
+ });
+ await Promise.race([waiting.promise,run]);
+ expect(pages).toHaveLength(1);
+ resume.resolve();
+ expect(await run).toBe(2);
+ const ink=({pageNumbering,countedPageNumber,...rest})=>rest;
+ expect(pages.map(ink)).toEqual(full.pages.slice(0,2).map(ink));
+ expect(steps[0]).toBeLessThan(180);
+ expect(steps[1]).toBeGreaterThanOrEqual(steps[0]);
+ expect(steps[1]).toBeLessThan(180);
+});
+
+it('does not guess an ending, resume after cancellation, or open an unsupported table',async()=>{
+ const d=openingDocument(),controller=new AbortController();
+ const never=()=>{throw Error('unexpected page');};
+ d.nodes.table.props.repeatHeaderRows=true;
+ expect(await layoutBrowserOpening(d,fakeRuntime,controller.signal,never)).toBeUndefined();
+ d.nodes.table.props.repeatHeaderRows=false;
+ const all=d.nodes.table.rowIds;
+ d.nodes.table.rowIds=all.slice(0,1);
+ expect(await layoutBrowserOpening(d,fakeRuntime,controller.signal,never)).toBe(0);
+ d.nodes.table.rowIds=all;
+ await expect(layoutBrowserOpening(d,fakeRuntime,controller.signal,(_,step)=>{
+  expect(step.closedPages).toBe(1);
+  controller.abort(new Error('closed during opening'));
+ })).rejects.toThrow('closed during opening');
 });

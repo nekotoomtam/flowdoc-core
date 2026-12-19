@@ -1,3 +1,4 @@
+import {windowEligible} from './tableWindow.js';
 import type {ResolvedDocument} from '../composition/resolvedDocument.js';
 import {validateResolvedDocument} from '../composition/validateResolvedDocument.js';
 import type {DrawDocument} from '../pdf/drawContract.js';
@@ -47,30 +48,10 @@ export type PreviewWindow={draw:DrawDocument;first:number;index:number;more:bool
 
 export type PageCursor=import('./cellTableFlow.js').TableCursor&{page:number;serial:number};
 type SourceRange={start?:PageCursor;hasMore:boolean;last:number};
-function windowEligible(d:ResolvedDocument,range?:SourceRange){
- const section=d.sections?.[0];
- if(d.sections?.length!==1||!section||section.header||section.footer||section.endingArea||
-    d.formatInstances?.length||section.role==='cover')return false;
- const table=d.nodes[section.rootIds[0]??''];
- if(table?.type!=='table'||table.props.headerRowCount||table.props.repeatHeaderRows||
-    table.rowGroups?.length||table.rowIds.length<(range?1:100))return false;
- for(const id in d.nodes){
-  const n=d.nodes[id]!;
-  if(n.type==='text-block'){
-   if(n.props.anchorId||n.props.toc||n.props.keepTogether||n.props.pageFieldLayout||
-      n.children.some(i=>i.type!=='text'&&i.type!=='line-break'))return false;
-  }else if(n.type==='table-cell'){
-   if(n.childIds.length!==1||(n.props.rowSpan??1)!==1||(n.props.colSpan??1)!==1||
-      d.nodes[n.childIds[0]!]?.type!=='text-block')return false;
-  }else if(n!==table&&n.type!=='table-row')return false;
- }
- return true;
-}
-
 export async function drawPageWindow(d:ResolvedDocument,runtime:Parameters<typeof documentFlow>[1],
  index:number,signal:AbortSignal,range?:SourceRange):Promise<(PreviewWindow&{cursors?:PageCursor[]})|undefined>{
  signal.throwIfAborted();
- if(!Number.isSafeInteger(index)||index<0||index>=2000||!windowEligible(d,range))return;
+ if(!Number.isSafeInteger(index)||index<0||index>=2000||!windowEligible(d,!!range))return;
  if(range&&(index!==(range.start?.page??0)||!Number.isInteger(range.last)||range.last<index||range.last>=2000))return;
  const cursors:PageCursor[]=[];
  const first=range?index:Math.max(0,index-1),stop=Symbol('preview window complete');

@@ -2,7 +2,8 @@ import type {ResolvedDocument} from '../composition/resolvedDocument.js';
 import type {TextRuntime} from '../layout/textFlow.js';
 import type {PdfImageMetadata} from '../pdf/streamResources.js';
 import type {DrawDocument} from '../pdf/drawContract.js';
-import {documentFlow} from '../layout/documentFlow.js';
+import {windowEligible} from '../layout/tableWindow.js';
+import {documentFlow,type TableProgress} from '../layout/documentFlow.js';
 import {fillContentsNumbers} from '../layout/fillContentsNumbers.js';
 import {fillPageFields} from '../layout/fillPageFields.js';
 import {indexDestinations,resolveLinkGeometry} from '../layout/linkGeometry.js';
@@ -64,4 +65,40 @@ export async function layoutBrowserPreview(document:ResolvedDocument,base:TextRu
     completed=true;
     return draw;
   }finally{finishScan?.(completed);cache.dispose();}
+}
+
+// A dedicated opening Worker owns this prefix and its fonts. Only a break
+// with ink beyond the page is usable. Neither EOF nor a total is inferred.
+export async function layoutBrowserOpening(document:ResolvedDocument,base:TextRuntime,signal:AbortSignal,
+  publish:(draw:DrawDocument,progress:TableProgress)=>void|Promise<void>):Promise<number|undefined>{
+  signal.throwIfAborted();
+  if(base.spacingProbe||!windowEligible(document,true))return;
+  const stop=Symbol('opening complete'),runtime=cacheTextRuntime(base);
+  let saved=0,sent=0,closed:DrawDocument|undefined;
+  try{
+    await documentFlow(document,runtime,{},{
+      signal,maxPages:3,
+      rows:{hasMore:true,save(cursor){saved=cursor.page;},exhausted(){throw stop;}},
+      onPageClosed({pages,pageTexts,pageFieldSlots,contentsSlots}){
+        // A section transition or an unresolved field is not a table cut.
+        if(pages.length!==sent+1||saved!==pages.length||pageTexts?.length||
+           pageFieldSlots?.length||contentsSlots?.length||pages.at(-1)!.commands.some(c=>c.id.startsWith('system-page-')))throw stop;
+        // nextPage appends to the live array. Keep prior ink for bindings of
+        // editable lines that straddle the cut, without exposing the new page.
+        closed={pages:pages.slice()};
+      },
+      async pauseTable(step){
+        if(!closed||closed.pages.length!==step.closedPages||step.closedPages!==sent+1)throw stop;
+        await publish(closed,step);
+        closed=undefined;
+        signal.throwIfAborted();
+        if(++sent===2)throw stop;
+        // The same table loop retains lookahead, split-line offsets, the
+        // serial and absolute geometry. No replay or second composition.
+      },
+    });
+  }catch(error){
+    if(error!==stop)throw error;
+  }finally{runtime.dispose();}
+  return sent;
 }
