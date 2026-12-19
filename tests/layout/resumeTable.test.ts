@@ -1,3 +1,4 @@
+import {drawPageWindow} from '../../src/layout/slicedPreview.js';
 import {expect,it} from 'vitest';
 import {createBrowserLayoutCache,layoutBrowserPreview} from '../../src/browser/preview.js';
 import {columnDocument,columnTemplate} from '../helpers/bodyColumns.js';
@@ -308,4 +309,28 @@ it('keeps Thai runs, unequal columns, an image and a forced break identical thro
  expect(edited.pages.at(-1)!.commands.some(c=>c.text?.includes('แก้ไข'))).toBe(true);
  expect(await check(original)).toEqual(first);
  expect(cache.stats.reusedBlocks).toBeGreaterThan(0);
+});
+
+it('keeps only the adjacent table pages, stops early and regenerates a discarded page',async()=>{
+ const d=plainTable();
+ for(const id of Object.keys(d.nodes))if(id!=='table'&&!id.startsWith('row'))delete d.nodes[id];
+ const signal=new AbortController().signal;
+ const expected=await documentFlow(d,fakeRuntime);
+ expect(expected.pages.length).toBeGreaterThan(4);
+ for(const index of [0,1,3,0,expected.pages.length-1]){
+  const result=await drawPageWindow(d,fakeRuntime,index,signal);
+  expect(result?.more).toBe(index+2<expected.pages.length);
+  const {pages}=result!.draw;
+  expect(pages.length).toBe(Math.min(expected.pages.length,index+2));
+  for(let i=0;i<pages.length;i++){
+   if(i<index-1){expect(pages[i].commands).toEqual([]);expect(pages[i].borders).toBeUndefined();}
+   else {
+    const ink=({pageNumbering,countedPageNumber,...rest})=>rest;
+    expect(ink(pages[i])).toEqual(ink(expected.pages[i]));
+   }
+  }
+ }
+ d.nodes.table.props.headerRowCount=1;
+ expect(await drawPageWindow(d,fakeRuntime,1,signal)).toBeUndefined();
+ await expect(drawPageWindow(d,fakeRuntime,1,AbortSignal.abort())).rejects.toThrow();
 });

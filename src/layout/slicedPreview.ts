@@ -39,3 +39,63 @@ export async function layoutPreviewInSlices(
   await session.close();
  }
 }
+
+// Page-window results are provisional. Keep absolute positions for binding,
+// but discard the drawing payload as each page outside the window closes.
+// Cross-page finalizers and export always require the ordinary full layout.
+export type PreviewWindow={draw:DrawDocument;first:number;index:number;more:boolean};
+
+function windowEligible(d:ResolvedDocument){
+ const section=d.sections?.[0];
+ if(d.sections?.length!==1||!section||section.header||section.footer||section.endingArea||
+    d.formatInstances?.length||section.role==='cover')return false;
+ const table=d.nodes[section.rootIds[0]??''];
+ if(table?.type!=='table'||table.props.headerRowCount||table.props.repeatHeaderRows||
+    table.rowGroups?.length||table.rowIds.length<100)return false;
+ for(const id in d.nodes){
+  const n=d.nodes[id]!;
+  if(n.type==='text-block'){
+   if(n.props.anchorId||n.props.toc||n.props.keepTogether||n.props.pageFieldLayout||
+      n.children.some(i=>i.type!=='text'&&i.type!=='line-break'))return false;
+  }else if(n.type==='table-cell'){
+   if(n.childIds.length!==1||(n.props.rowSpan??1)!==1||(n.props.colSpan??1)!==1||
+      d.nodes[n.childIds[0]!]?.type!=='text-block')return false;
+  }else if(n!==table&&n.type!=='table-row')return false;
+ }
+ return true;
+}
+
+export async function drawPageWindow(d:ResolvedDocument,runtime:Parameters<typeof documentFlow>[1],
+ index:number,signal:AbortSignal):Promise<PreviewWindow|undefined>{
+ signal.throwIfAborted();
+ if(!Number.isSafeInteger(index)||index<0||index>=2000||!windowEligible(d))return;
+ const first=Math.max(0,index-1),stop=Symbol('preview window complete');
+ let partial:DrawDocument|undefined;
+ try{
+  const draw=await documentFlow(d,runtime,{},{
+   maxPages:2000,signal,async pauseTable(){signal.throwIfAborted();},
+   onPageClosed({pages}){
+    signal.throwIfAborted();
+    const last=pages.length-1;
+    if(last<first){
+     const {widthPt,heightPt,backgroundColor,sectionId}=pages[last]!;
+     pages[last]={widthPt,heightPt,backgroundColor,commands:[],...(sectionId?{sectionId}:{})};
+    }
+    if(last===index+1){partial={pages};throw stop;}
+   }
+  });
+  if(index>=draw.pages.length)return;
+  return {draw,first,index,more:false};
+ }catch(error){
+  if(error!==stop||!partial)throw error;
+  return {draw:partial,first,index,more:true};
+ }
+}
+
+export async function layoutPreviewWindow(d:ResolvedDocument,resources:ExportResources,index:number,signal:AbortSignal){
+ signal.throwIfAborted();
+ if(validateResolvedDocument(d).length)return;
+ const session=createTextRuntime(resources,signal),runtime=cacheTextRuntime(session);
+ try{return await drawPageWindow(d,runtime,index,signal);}
+ finally{runtime.dispose();await session.close();}
+}

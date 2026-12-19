@@ -1,5 +1,5 @@
 export { loadBundledResources } from './runtime/loadBundledResources.js';
-export {layoutPreviewInSlices} from './layout/slicedPreview.js';
+export {layoutPreviewInSlices,layoutPreviewWindow} from './layout/slicedPreview.js';
 export type {TableProgress} from './layout/documentFlow.js';
 export {normalizeOutputName} from './template/outputName.js';
 export type {StrokeKind,BorderStroke,TableBorderSide} from './composition/strokeStyle.js';
