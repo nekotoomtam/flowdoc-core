@@ -29,7 +29,8 @@ import { measureText } from './measureText.js';
 import type { MeasuredLine } from './measureText.js';
 import type { PdfImageMetadata } from '../pdf/streamResources.js';
 const epsilon = 1e-6;
-export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
+export type TableProgress={closedPages:number;tableId:string;measuredRows:number;retainedRows:number};
+export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{pauseTable?:(progress:TableProgress)=>Promise<void>;tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
     const warnings: Issue[] = [];
     const omittedNodeIds=new Set<string>();
     let fixed:{instance:FormatInstance;start:number;end:number}|undefined;
@@ -189,6 +190,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
             await cellTableFlow(d, t, runtime, {bounded,
+                ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
+                    bounds.signal?.throwIfAborted();
+                    await bounds.pauseTable!({closedPages:pages.length-1,tableId:t.id,measuredRows,retainedRows});
+                    bounds.signal?.throwIfAborted();
+                }}:{}),
                 ...(bounds?.tablePass?.table===t?{pass:bounds.tablePass}:{}),
                 reusePage(index,tail){
                     const pass=bounds?.tablePass,prior=pass?.previous?.draw.pages;

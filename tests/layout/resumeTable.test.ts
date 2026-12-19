@@ -24,6 +24,52 @@ function thaiTable(){
  return d;
 }
 
+function plainTable(){
+ const d=thaiTable(),table=d.nodes.table;
+ table.rowIds.shift();
+ table.props={headerRowCount:0,repeatHeaderRows:false};
+ return d;
+}
+
+it('pauses before reading the tail, then continues a split line without repeating measurements',async()=>{
+ const d=plainTable();
+ d.nodes.row7c0t.children[0].text='หลายบรรทัด\n'.repeat(65)+'จบ';
+ for(let i=20;i<80;i++)d.nodes['row'+i+'c2t'].children[0].text='';
+ const calls:string[]=[],runtime={...fakeRuntime,nativeCellBatch:true,async breaks(text:string){
+  calls.push(text);
+  return fakeRuntime.breaks(text);
+ }};
+ const expected=await documentFlow(d,runtime);
+ const baseline=calls.splice(0);
+ const waiting=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+ const progress:number[]=[];
+ const run=documentFlow(d,runtime,{}, {maxPages:2000,async pauseTable(step){
+  expect(step.closedPages).toBe(progress.length+1);
+  progress.push(step.measuredRows);
+  if(progress.length===1){waiting.resolve();await resume.promise;}
+ }});
+ await Promise.race([waiting.promise,run]);
+ const count=calls.length;
+ expect(progress[0]).toBeLessThan(180);
+ expect(count).toBeLessThan(baseline.length);
+ await new Promise(resolve=>setImmediate(resolve));
+ expect(calls).toHaveLength(count);
+ resume.resolve();
+ expect(await run).toEqual(expected);
+ expect(progress).toHaveLength(expected.pages.length-1);
+ expect(progress).toEqual([...progress].sort((a,b)=>a-b));
+ expect(calls.sort()).toEqual(baseline.sort());
+});
+it('keeps later row checks, aborts at a cut, and leaves repeated headers on the original path',async()=>{
+ const options={maxPages:2000,async pauseTable(){throw Error('unexpected pause');}};
+ const headers=thaiTable();
+ expect(await documentFlow(headers,fakeRuntime,{},options)).toEqual(await documentFlow(headers,fakeRuntime));
+ const d=plainTable(),abort=new AbortController();
+ await expect(documentFlow(d,fakeRuntime,{}, {maxPages:2000,signal:abort.signal,
+  async pauseTable(){abort.abort(new Error('cancel during break'));}})).rejects.toThrow('cancel during break');
+ d.nodes.row150c0t.children[0].text='สูงเกินหน้า\n'.repeat(100);
+ await expect(documentFlow(d,fakeRuntime,{}, {maxPages:2000,async pauseTable(){}})).rejects.toThrow('Protected row exceeds page');
+});
 it('groups only short native cells, preserving row order, fallback barriers and output',async()=>{
  const d=thaiTable();
  d.nodes.table.rowIds.length=12;
