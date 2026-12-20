@@ -12,9 +12,15 @@ import {dateDisplays} from '../binding/dateDisplay.js';
 import {validTableOffset} from '../composition/resolvedDocument.js';
 export interface GraphContext {bodyColumns?:boolean;assembly?:boolean;groupLabelSpans?:boolean;scopedContents?:boolean;pageBreaks?:boolean;rowGroups?:boolean;groupDeclarations?:import('./types.js').RowGroup[]|undefined;bandText?:boolean;pageFields?:boolean;scopeSchemas?:Record<string,ObjectSchema>|undefined;heightModes?:boolean;fixedRootIds?:string[];allowEmptyRoots?:boolean;styles:Record<string,unknown>;globalSchema:ObjectSchema;localSchema:ObjectSchema;repeats:Repeat[];resolved?:boolean;images?:boolean;merged?:boolean;links?:boolean;contents?:boolean;cellContent?:boolean;itemImages?:boolean;cellRepeats?:CellRepeat[];areas?:boolean}
 export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Issue[]{
+ return validateGraphWithIds(input,ctx,path).issues;
+}
+
+// Node keys and inline IDs share one namespace. A failed traversal can skip
+// children, so only expose the index of a successfully checked graph.
+export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string):{issues:Issue[];ids?:ReadonlySet<string>}{
  let currentNode:string|undefined;
  const issues:Issue[]=[],fail=(p:string,nodeId=currentNode)=>issues.push({...issue('INVALID_TEMPLATE',p),...(nodeId===undefined?{}:{nodeId})});
- if(!object(input)||!keys(input,['rootIds','nodes'])||!Array.isArray(input.rootIds)||!object(input.nodes)){fail(path);return issues;}
+ if(!object(input)||!keys(input,['rootIds','nodes'])||!Array.isArray(input.rootIds)||!object(input.nodes)){fail(path);return {issues};}
  const scopes:Record<string,ObjectSchema> = ctx.scopeSchemas??{global:ctx.globalSchema,local:ctx.localSchema};
  const scopeNames=[...Object.keys(scopes),'item',...(ctx.rowGroups?['group']:[])];
  const nodes=input.nodes,ids=new Set<string>(),parents=new Map<string,number>(),edges=new Map<string,string[]>();
@@ -218,5 +224,5 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
  };
  for(const id of roots)visit(id);
  for(const id of Object.keys(nodes))if(!visited.has(id)){fail(path+'.nodes.'+id+'.orphan');visit(id);}
- return issues;
+ return issues.length ? {issues} : {issues,ids};
 }
