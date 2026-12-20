@@ -1,6 +1,24 @@
 # FlowDoc Core
 
 The Core package version on the default branch is `0.6.1`.
+The development build includes authored body columns, table offsets and
+incremental Preview layout. The package still uses its TypeScript layout path.
+
+The isolated `native/table-state-trial` experiment retains a validated,
+simple table window and tests two opening pages against the browser layout.
+It requires Node 24, Rust with the wasm32-unknown-unknown target and the
+locked Cargo dependencies. It is excluded from the npm package and exports.
+Run these commands at the repository root to compare synthetic geometry,
+document state, edits and rejection of invalid patches with fixed font metrics.
+
+```sh
+npm run build
+cargo build --locked --target wasm32-unknown-unknown --release --manifest-path native/table-state-trial/Cargo.toml --target-dir native/target
+node native/table-state-trial/parity.mjs native/target/wasm32-unknown-unknown/release/document_state.wasm
+```
+
+This check covers a 64-row opening window. It does not certify full documents,
+interactive performance, release readiness or support for arbitrary tables.
 
 The Oracle Lab baseline adds numeric Section formulas and lookups, static
 page-band tables, per-instance page totals and native Word table pagination.

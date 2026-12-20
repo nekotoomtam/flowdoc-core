@@ -4,6 +4,13 @@
 
 Owner: flowdoc-core. This file locates this package's implemented contract and runnable examples. Project Control owns the complete cross-repository authoring documentation and release acceptance; this guide does not publish templates or certify visual output.
 
+For an authored body, a `columns` block uses weighted columns with independent
+`childIds` and an optional `props.gap`. A body table can set
+`props.tableOffsetRatio` to position it in the remaining horizontal space.
+See `tests/helpers/bodyColumns.ts` and `tests/docx/tableOffset.test.ts`.
+Use the normal template validator for supported content and dimensions.
+The Rust table-state experiment adds no template fields or runtime dependency.
+
 Package 0.6.1 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
