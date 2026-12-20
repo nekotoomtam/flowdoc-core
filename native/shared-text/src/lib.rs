@@ -17,6 +17,7 @@ struct Session {
     data: HashMap<Rc<Key>, Rc<[f64]>>,
     order: VecDeque<Rc<Key>>,
     output: Rc<[f64]>,
+    width: Option<LineWidth>,
     breaks: Rc<[u32]>,
     segments: HashMap<Rc<str>, Rc<[u32]>>,
     segment_order: VecDeque<Rc<str>>,
@@ -98,6 +99,33 @@ fn measure(font: &[u8], text: &str, size: f64) -> Option<Rc<[f64]>> {
     Some(out.into())
 }
 
+// The editor needs only the final width. Preview still borrows the full
+// shape from the same cache. The two sums preserve combine()'s span cursor
+// and the original, ungrouped JS reduction across all glyphs respectively.
+#[derive(Default)]
+struct LineWidth {
+    cursor: f64,
+    advance: f64,
+    left: f64,
+    right: f64,
+}
+
+impl LineWidth {
+    fn append(&mut self, shape: &[f64], first: bool) -> f64 {
+        self.left = self.left.min(self.cursor + shape[2]);
+        self.right = self.right.max(self.cursor + shape[3]);
+        self.cursor += shape[4];
+        self.advance = if first {
+            shape[4]
+        } else {
+            shape[5..]
+                .chunks_exact(9)
+                .fold(self.advance, |sum, glyph| sum + glyph[1])
+        };
+        self.advance.max(self.right) - self.left
+    }
+}
+
 impl Session {
     fn get(&mut self, size: f64) -> Option<usize> {
         self.output = Rc::default();
@@ -155,6 +183,28 @@ pub extern "C" fn install() -> bool {
 pub extern "C" fn shape(size: f64) -> usize {
     STATE.with_borrow_mut(|s| s.get(size).unwrap_or(0))
 }
+// A synchronous run starts at the first script span. Errors invalidate
+// the partial width so it cannot become a result for a later request.
+#[no_mangle]
+pub extern "C" fn width(size: f64, first: bool) -> f64 {
+    STATE.with_borrow_mut(|s| {
+        let mut line = if first {
+            LineWidth::default()
+        } else if let Some(previous) = s.width.take() {
+            previous
+        } else {
+            return f64::NAN;
+        };
+        s.width = None;
+        if s.get(size).is_none() {
+            return f64::NAN;
+        }
+        let result = line.append(&s.output, first);
+        s.width = Some(line);
+        result
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn output() -> *const f64 {
     STATE.with_borrow(|s| s.output.as_ptr())
@@ -260,6 +310,22 @@ mod tests {
         assert_eq!(segmented(), 1202);
         clear();
         assert_eq!(retained(), 0);
+    }
+    #[test]
+    fn width_preserves_overhangs_and_span_offsets() {
+        let mut line = LineWidth::default();
+        assert_eq!(line.append(&[0., 0., -1., 6., 4.], true), 7.);
+        let mut span = [0.; 14];
+        span[2..5].copy_from_slice(&[-6., 4., 3.]);
+        span[6] = 3.;
+        assert_eq!(line.append(&span, false), 10.);
+        assert_eq!(line.advance, 7.);
+        assert_eq!(line.cursor, 7.);
+        clear();
+        assert!(width(12., false).is_nan());
+        put("uninstalled");
+        assert!(width(12., true).is_nan());
+        assert!(width(12., false).is_nan());
     }
     #[test]
     fn invalid_input_is_not_cached() {
