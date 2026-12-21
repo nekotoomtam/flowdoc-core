@@ -7,7 +7,16 @@ Owner: flowdoc-core. This file locates this package's implemented contract and r
 For an authored body, a `columns` block uses weighted columns with independent
 `childIds` and an optional `props.gap`. A body table can set
 `props.tableOffsetRatio` to position it in the remaining horizontal space.
-See `tests/helpers/bodyColumns.ts` and `tests/docx/tableOffset.test.ts`.
+A table can be a direct child of one body column. Fit the sum of its grid
+widths within that column after subtracting gaps and distributing weights.
+The offset uses only the space left inside that column. A long grid continues
+on later pages independently of completed content in adjacent columns.
+Native DOCX inserts an editable grid inside the column with a trailing paragraph.
+
+This placement excludes row groups and `extendVerticalBordersToBodyEnd`.
+It does not allow nested grids in cells or change header and footer rules.
+See `tests/helpers/bodyColumns.ts`, `tests/layout/bodyColumns.test.ts`,
+`tests/docx/bodyColumns.test.ts` and `tests/docx/tableOffset.test.ts`.
 Use the normal template validator for supported content and dimensions.
 The Rust table-state experiment adds no template fields or runtime dependency.
 

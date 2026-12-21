@@ -1,8 +1,12 @@
 # FlowDoc Core
 
 The Core package version on the default branch is `0.6.1`.
-The development build includes authored body columns, table offsets and
-incremental Preview layout. The package still uses its TypeScript layout path.
+The development build supports tables inside authored body columns, table
+offsets and incremental Preview layout. Each table must fit its own column.
+The TypeScript layout path continues long tables across pages. Native DOCX
+keeps the grid editable. See [the template guide](docs/template-guide.md)
+for placement limits. Use the source commit and package checksum to
+distinguish this build from earlier packages with the same version.
 
 The isolated `native/table-state-trial` experiment retains a validated,
 simple table window and tests two opening pages against the browser layout.
