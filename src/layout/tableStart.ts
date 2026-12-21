@@ -14,7 +14,7 @@ export async function tableStartHeight(d:ResolvedDocument,t:Table,runtime:TextRu
   if(c.rowSpan!==1)throw new LayoutError(t.id,'Table-start probe group requires unmerged rows');
   const n=d.nodes[c.id];if(n?.type!=='table-cell')throw new LayoutError(c.id,'Expected table-start cell');
   const probe=nativeTableProbe(t.id,n,runtime),pad=probe.padding,width=widths.slice(c.column,c.column+c.colSpan).reduce((a,b)=>a+b,0)-pad.left-pad.right;
-  const items=(await measureCellContent(d,n.childIds,width,runtime)).map(probe.item),row=d.nodes[grid.rowIds[c.row]!];
+  const items=(await measureCellContent(d,n.childIds,width,runtime,grid.rowIds[c.row])).map(probe.item),row=d.nodes[grid.rowIds[c.row]!];
   const partial=c.row>=t.props.headerRowCount&&row?.type==='table-row'&&row.props.allowBreak;
   const first=items[0],second=items[1];
   const paragraphLines=first?.kind==='text-line'?items.findIndex(item=>item.kind!=='text-line'||item.nodeId!==first.nodeId):0;

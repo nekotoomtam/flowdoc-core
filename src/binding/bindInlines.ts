@@ -1,4 +1,5 @@
 import { displayNumber } from './numberDisplay.js';
+import { displayDate } from './dateDisplay.js';
 import type {BoundLink} from '../composition/linkContract.js';
 import type {TextInline,SourceEntry,SourceOrigin} from '../composition/resolvedDocument.js';
 import type {TemplateInline,ScalarBinding} from '../template/types.js';
@@ -18,7 +19,8 @@ export function bindInlines(children:TemplateInline[],scopes:BindingScopes,prefi
    add(command as TextInline);continue;
   }
   const raw=child.type==='text'?child.text:scopes[child.scope]![child.key];
-  const value=typeof raw==='number'?displayNumber(raw,child.type==='field-ref'?child.numberDisplay:undefined):raw;
+  let value=typeof raw==='number'?displayNumber(raw,child.type==='field-ref'?child.numberDisplay:undefined):raw;
+  if(typeof value==='string'&&child.type==='field-ref'&&child.dateDisplay)value=displayDate(value,child.dateDisplay);
   if(typeof value!=='string'){add({id:base,...structuredClone(value as BoundLink)});continue;}
   const parts=value.replace(/\r\n?/g,'\n').split('\n');let serial=0;
   const expanded=child.type==='field-ref'||parts.length>1;

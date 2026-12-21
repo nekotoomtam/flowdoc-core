@@ -8,11 +8,19 @@ import type {Table,DocumentNode} from '../composition/resolvedDocument.js';
 import type {Issue} from '../result.js';
 import type {ObjectSchema,Fragment,Repeat,CellRepeat} from './types.js';
 import {object,keys,name,text,own,issue} from './checks.js';
-export interface GraphContext {assembly?:boolean;groupLabelSpans?:boolean;scopedContents?:boolean;pageBreaks?:boolean;rowGroups?:boolean;groupDeclarations?:import('./types.js').RowGroup[]|undefined;bandText?:boolean;pageFields?:boolean;scopeSchemas?:Record<string,ObjectSchema>|undefined;heightModes?:boolean;fixedRootIds?:string[];allowEmptyRoots?:boolean;styles:Record<string,unknown>;globalSchema:ObjectSchema;localSchema:ObjectSchema;repeats:Repeat[];resolved?:boolean;images?:boolean;merged?:boolean;links?:boolean;contents?:boolean;cellContent?:boolean;itemImages?:boolean;cellRepeats?:CellRepeat[];areas?:boolean}
+import {dateDisplays} from '../binding/dateDisplay.js';
+import {validTableOffset} from '../composition/resolvedDocument.js';
+export interface GraphContext {bodyColumns?:boolean;assembly?:boolean;groupLabelSpans?:boolean;scopedContents?:boolean;pageBreaks?:boolean;rowGroups?:boolean;groupDeclarations?:import('./types.js').RowGroup[]|undefined;bandText?:boolean;pageFields?:boolean;scopeSchemas?:Record<string,ObjectSchema>|undefined;heightModes?:boolean;fixedRootIds?:string[];allowEmptyRoots?:boolean;styles:Record<string,unknown>;globalSchema:ObjectSchema;localSchema:ObjectSchema;repeats:Repeat[];resolved?:boolean;images?:boolean;merged?:boolean;links?:boolean;contents?:boolean;cellContent?:boolean;itemImages?:boolean;cellRepeats?:CellRepeat[];areas?:boolean}
 export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Issue[]{
+ return validateGraphWithIds(input,ctx,path).issues;
+}
+
+// Node keys and inline IDs share one namespace. A failed traversal can skip
+// children, so only expose the index of a successfully checked graph.
+export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string):{issues:Issue[];ids?:ReadonlySet<string>}{
  let currentNode:string|undefined;
  const issues:Issue[]=[],fail=(p:string,nodeId=currentNode)=>issues.push({...issue('INVALID_TEMPLATE',p),...(nodeId===undefined?{}:{nodeId})});
- if(!object(input)||!keys(input,['rootIds','nodes'])||!Array.isArray(input.rootIds)||!object(input.nodes)){fail(path);return issues;}
+ if(!object(input)||!keys(input,['rootIds','nodes'])||!Array.isArray(input.rootIds)||!object(input.nodes)){fail(path);return {issues};}
  const scopes:Record<string,ObjectSchema> = ctx.scopeSchemas??{global:ctx.globalSchema,local:ctx.localSchema};
  const scopeNames=[...Object.keys(scopes),'item',...(ctx.rowGroups?['group']:[])];
  const nodes=input.nodes,ids=new Set<string>(),parents=new Map<string,number>(),edges=new Map<string,string[]>();
@@ -96,7 +104,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
     if(c.type==='text'){if(!keys(c,['id','type','text','textStyleId','styleOverride'])||!text(c.text)||!c.text.length)fail(cp);}
     else if(c.type==='system-page-field'){if(!ctx.pageFields||!keys(c,['id','type','field','width'])||!['current','total','sectionTotal'].includes(c.field)||!object(c.width)||!keys(c.width,['value','unit'])||!['mm','pt'].includes(c.width.unit)||typeof c.width.value!=='number'||!Number.isFinite(c.width.value)||c.width.value<=0||!Number.isFinite(toPt(c.width as any)))fail(cp);}
     else if(c.type==='line-break'){if(!keys(c,['id','type']))fail(cp);}
-    else if(c.type==='field-ref'&&!ctx.resolved){if(!keys(c,['id','type','scope','key','numberDisplay','textStyleId','styleOverride'])||!scopeNames.includes(c.scope)||!name(c.key)||c.key.includes('.')||(own(c,'numberDisplay')&&!['digits','words-th','words-en'].includes(c.numberDisplay)))fail(cp);}
+    else if(c.type==='field-ref'&&!ctx.resolved){if(!keys(c,['id','type','scope','key','numberDisplay','dateDisplay','textStyleId','styleOverride'])||!scopeNames.includes(c.scope)||!name(c.key)||c.key.includes('.')||(own(c,'numberDisplay')&&!['digits','words-th','words-en'].includes(c.numberDisplay))||(own(c,'dateDisplay')&&!dateDisplays.includes(c.dateDisplay)))fail(cp);}
     else if(ctx.links&&['url','link','reference'].includes(c.type)){
      const {id:_,targetInstanceKey,...command}=c;
      if(targetInstanceKey!==undefined&&(!ctx.assembly||c.type!=='reference'||typeof targetInstanceKey!=='string'||! /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(targetInstanceKey)))fail(cp+'.targetInstanceKey');
@@ -116,8 +124,32 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
    if(ctx.resolved){if(typeof n.props.resourceId!=='string'||n.props.resourceId.length>128)fail(p+'.props.resourceId');}
    else {const s=n.props.source;if(!object(s)||!keys(s,['scope','key'])||![...Object.keys(scopes),...(ctx.itemImages?['item']:[]),...(ctx.rowGroups?['group']:[])].includes(s.scope)||!name(s.key)||s.key.includes('.'))fail(p+'.props.source');}
    for(const key of ['width','height']){const v=n.props[key];if(!object(v)||!keys(v,['value','unit'])||!['pt','mm'].includes(v.unit)||typeof v.value!=='number'||!Number.isFinite(v.value)||v.value<=0)fail(p+'.props.'+key);}
+  }else if(n.type==='columns'&&ctx.bodyColumns){
+   if(!keys(n,['id','type','props','columns'])||!object(n.props)||!keys(n.props,['gap'])||
+      !Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
+   if(own(n.props,'gap')){
+    const g=n.props.gap;
+    if(!object(g)||!keys(g,['unit','value'])||!['mm','pt'].includes(g.unit)||
+       typeof g.value!=='number'||g.value<0||!Number.isFinite(toPt(g as any)))fail(p+'.props.gap');
+   }
+   let total=0;
+   for(const [i,c] of n.columns.entries()){
+    const at=p+'.columns['+i+']';
+    if(!object(c)||!keys(c,['weight','childIds'])||!Number.isFinite(c.weight)||c.weight<=0){fail(at);continue;}
+    total+=c.weight;
+    for(const cid of refs(c.childIds,at+'.childIds')){
+     // A body lane owns its grid. This does not extend cell or page-band content.
+     const child=own(nodes,cid)?nodes[cid]:undefined;
+     if(child?.type==='table'&&!ctx.bandText){
+      if(child.props?.extendVerticalBordersToBodyEnd||child.rowGroups?.length)fail(at+'.childIds');
+     }else if(!['text-block','image','line'].includes(child?.type))fail(at+'.childIds');
+     children.push(cid);
+    }
+   }
+   if(!Number.isFinite(total))fail(p+'.columns');
   }else if(n.type==='table'){
-   if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
+   if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd']:[]),...(ctx.bodyColumns?['tableOffsetRatio']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
+   if(own(n.props,'tableOffsetRatio')&&(!validTableOffset(n.props.tableOffsetRatio)||n.props.extendVerticalBordersToBodyEnd))fail(p+'.props.tableOffsetRatio');
    if(own(n.props,'extendVerticalBordersToBodyEnd')&&typeof n.props.extendVerticalBordersToBodyEnd!=='boolean')fail(p+'.props.extendVerticalBordersToBodyEnd');
    for(const key of tableStrokeErrors(n.props))fail(p+'.props.'+key);
    for(const k of ['headerFillColor','borderColor'])if(own(n.props,k)&&(typeof n.props[k]!=='string'||!/^([0-9a-fA-F]{6})$/.test(n.props[k])))fail(p+'.props.'+k);
@@ -170,7 +202,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
  if(ctx.contents){const tocs=Object.values(nodes).filter(n=>n?.type==='table-of-contents');if(!ctx.scopedContents&&tocs.length>1)fail(path+'.contents');else if(ctx.scopedContents&&!ctx.resolved)for(const kind of ['section','document'])if(tocs.filter(n=>n.props?.scope?.kind===kind).length>1)fail(path+'.contents');}
  currentNode=undefined;
  const roots=refs(input.rootIds,path+'.rootIds');if(!roots.length&&!ctx.allowEmptyRoots)fail(path+'.rootIds');
- for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.bandText?['frame']:[]),...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
+ for(const id of roots){parents.set(id,(parents.get(id)??0)+1);if(!own(nodes,id)||!['text-block','table',...(ctx.bodyColumns?['columns']:[]),...(ctx.bandText?['frame']:[]),...(ctx.pageBreaks?['page-break']:[]),...(ctx.heightModes?['line']:[]),...(ctx.images?['image']:[]),...(ctx.contents?['table-of-contents']:[]),...(ctx.areas&&!ctx.resolved?['area']:[])].includes(nodes[id]?.type))fail(path+'.rootIds');}
  for(const id of Object.keys(nodes))if(parents.get(id)!==1)fail(path+'.nodes.'+id+'.parent',id);
  const active=new Set<string>(),visited=new Set<string>();
  const visit=(root:string)=>{
@@ -184,7 +216,7 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
    if(n?.type==='text-block'&&Array.isArray(n.children)&&!ctx.resolved){
     const checkRef=(v:any,link=false)=>{const schema=v.scope==='item'?item:v.scope==='group'?group:scopes[v.scope];
      const type=schema&&typeof v.key==='string'&&own(schema.fields,v.key)?schema.fields[v.key]?.type:undefined;
-     if((own(v,'numberDisplay')&&type!=='number')||(type!=='string'&&!(link&&(type==='number'||ctx.links&&type==='link'))))fail(path+'.nodes.'+id+'.bindings',id);
+     if((own(v,'numberDisplay')&&type!=='number')||(own(v,'dateDisplay')&&type!=='date')||(type!=='string'&&!(link&&(type==='number'||type==='date'||ctx.links&&type==='link'))))fail(path+'.nodes.'+id+'.bindings',id);
     };
     if(scalarRef(n.props?.anchorId))checkRef(n.props.anchorId);
     for(const c of n.children){if(c?.type==='field-ref')checkRef(c,true);else if(c&&['url','link','reference'].includes(c.type))for(const v of Object.values(c))if(scalarRef(v))checkRef(v);}
@@ -196,5 +228,5 @@ export function validateGraph(input:unknown,ctx:GraphContext,path='fragment'):Is
  };
  for(const id of roots)visit(id);
  for(const id of Object.keys(nodes))if(!visited.has(id)){fail(path+'.nodes.'+id+'.orphan');visit(id);}
- return issues;
+ return issues.length ? {issues} : {issues,ids};
 }

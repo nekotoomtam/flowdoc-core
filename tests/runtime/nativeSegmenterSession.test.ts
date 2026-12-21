@@ -1,4 +1,4 @@
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
 import {NativeSegmenterSession} from '../../src/runtime/nativeSegmenterSession.js';
 
 const hello={protocol:'flowdoc-segmenter-session/1',source:'flowdoc-icu4x-native-line-segmenter',segmenterRevision:'icu_segmenter-2.2.0',dataRevision:'icu_segmenter_data-2.2.0'};
@@ -19,6 +19,16 @@ const line=mode==='json'?'bad\n':mode==='utf8'?Buffer.from([255,10]):JSON.string
 if(mode==='extra')process.stdout.write(line+line);else if(mode==='fragment'){const data=Buffer.from(line);for(const byte of data)process.stdout.write(Buffer.from([byte]));}else if(mode==='large')process.stdout.write('x'.repeat(2000));else setTimeout(()=>process.stdout.write(line),5);
 }});`;
 const make=(mode='normal',limits={},signal?:AbortSignal)=>new NativeSegmenterSession(process.execPath,['-e',fixture(mode)],{limits:{timeout:1500,...limits},signal});
+it('coalesces short frames, enforces the in-flight limit and keeps large text separate',async()=>{
+ const s=make(),write=vi.spyOn((s as any).child.stdin,'write');
+ const values=['ก','ข','x'.repeat(257),'a','b','c','d','e'];
+ try{
+  const answers=Promise.all(values.map(text=>s.request(text)));
+  await expect(s.request('over')).rejects.toThrow(/budget/);
+  expect((await answers).map(r=>r.at(-1))).toEqual(values.map(t=>t.length));
+  expect(write).toHaveBeenCalledTimes(3);
+ }finally{write.mockRestore();await s.close();}
+});
 it('reuses one process, FIFO, repeated strings, Unicode and fragmented response bytes',async()=>{
  const s=make('fragment');try{
   const values=await Promise.all(['ก😀','same','same','\n"\\'].map(t=>s.request(t)));

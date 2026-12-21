@@ -3,7 +3,7 @@ import { validateNumbering } from './pageNumbering.js';
 import {normalizeOutputName} from './outputName.js';
 import {isFormatSizing} from './formatSizing.js';
 import { createHash } from 'node:crypto';
-import { object, keys, name, own, isJson, issue, canonical, freeze } from './checks.js';
+import { object, keys, name, own, isJson, issue, writeCanonicalJson, freeze } from './checks.js';
 import { validateSchemas } from './validateSchemas.js';
 import { validatePageSections } from './pageSections.js';
 import { validatePageBand } from './pageBands.js';
@@ -16,8 +16,10 @@ import type { Issue, Result } from '../result.js';
 const empty: ObjectSchema = { type: 'object', fields: {} };
 export function validateOwnedTemplate(input: unknown): Result<ValidatedTemplate> {
     const issues: Issue[] = [], fail = (p: string) => issues.push(issue('INVALID_TEMPLATE', p));
-    if (!isJson(input) || !object(input))
-        return { ok: false, issues: [issue('INVALID_TEMPLATE', 'template')], warnings: [] };
+    // Both raw JSON and object inputs enter through this single check.
+    // Check descriptors before accessing the model version or cloning.
+    if (!isJson(input) || !object(input) || input.nodeModelVersion!==20)
+        return {ok:false,issues:[issue('INVALID_TEMPLATE','nodeModelVersion','Only model20 documents are supported')],warnings:[]};
     const t = structuredClone(input) as any;
     if (!keys(t, ['schemaVersion', 'nodeModelVersion', 'templateId', 'docKey', 'version', 'name', 'defaultFileName', 'book', 'styles', 'globalSchema', 'examples', 'pageLayouts', 'sections', 'areaFormats']) || ![1,2].includes(t.schemaVersion) || t.nodeModelVersion!==20)
         fail('template');
@@ -65,7 +67,9 @@ export function validateOwnedTemplate(input: unknown): Result<ValidatedTemplate>
         fail('examples');
     if (issues.length)
         return { ok: false, issues, warnings: [] };
-    const fingerprint = createHash('sha256').update(canonical(t)).digest('hex'), names = new Set<string>();
+    const hash = createHash('sha256');
+    writeCanonicalJson(t,chunk=>hash.update(chunk));
+    const fingerprint = hash.digest('hex'), names = new Set<string>();
     for (const [i, e] of t.examples.entries()) {
         if (!object(e) || !keys(e, ['name', 'request']) || !name(e.name) || names.has(e.name)) {
             fail(`examples[${i}]`);

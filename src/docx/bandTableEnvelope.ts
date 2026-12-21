@@ -30,7 +30,10 @@ export function bandTableEnvelope(intent:ExportIntent,scope:string,id:string){
     if(n.type==='image'){imageReferences++;content+=toPoints(n.props.height)+1;}
     else if(n.type==='line')content+=nativeRule(n,width).heightPt;
     else if(n.type==='frame')content+=frameEnvelope(intent,scope,n,width)+1;
-    else content+=n.props.outline?textEnvelope(intent,child,scope,width-4)+3:textEnvelope(intent,child,scope,width);
+    else {
+     const outlined=n.props.outline,compact=n.props.pageFieldLayout==='compact';
+     content+=textEnvelope(intent,child,scope,width-(outlined?4:0),compact)+(outlined?3:0);
+    }
    }
    const extent=(pad.top+pad.bottom)/20+Math.max(content,1);
    if(rowSpan===1)heights[row]=Math.max(heights[row]!,extent);

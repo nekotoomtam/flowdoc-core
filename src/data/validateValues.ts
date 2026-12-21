@@ -2,11 +2,12 @@ import type {AreaIndex} from '../template/areas.js';
 import {prepareAreaValue} from './prepareAreas.js';
 import {validateLink} from '../composition/linkContract.js';
 import type {Issue} from '../result.js';
-import type {ObjectSchema,StringField,NumberField,ArrayField,ImageField,LinkField,AreaField} from '../template/types.js';
+import type {ObjectSchema} from '../template/types.js';
 import type {PreparedData,PreparedItem} from './types.js';
 import {object,own,text,issue} from '../template/checks.js';
 import {ExactLookup, formulaSource, NumericSum, validNumber} from './numericValues.js';
 import {calculateComputedText} from './computedValues.js';
+import {normalizeReportDate,validCalendarDate} from './dateValues.js';
 export type ValueMode='request'|'prepared';
 export const actualType=(v:unknown)=>v===null?'null':Array.isArray(v)?'array':typeof v==='undefined'?'null':typeof v as 'string'|'number'|'boolean'|'object'|'array'|'null';
 export function validateValues(schema:ObjectSchema,input:unknown,path:string,issues:Issue[],warnings:Issue[],mode:ValueMode='request',missing=false,areaIndex?:AreaIndex):PreparedData {
@@ -75,7 +76,7 @@ export function validateValues(schema:ObjectSchema,input:unknown,path:string,iss
  }
  return out;
 }
-export function validateField(field:StringField|NumberField|ArrayField|ImageField|LinkField|AreaField,value:unknown,path:string,issues:Issue[],warnings:Issue[],mode:ValueMode='request'):PreparedData[string] {
+export function validateField(field:ObjectSchema['fields'][string],value:unknown,path:string,issues:Issue[],warnings:Issue[],mode:ValueMode='request'):PreparedData[string] {
  if(field.type==='area'){issues.push(issue('INVALID_DATA',path));return [];}
  if(field.type==='link'){
   if(mode==='prepared'&&value===''&&!field.required&&!own(field,'default'))return '';
@@ -90,6 +91,17 @@ export function validateField(field:StringField|NumberField|ArrayField|ImageFiel
  if(field.type==='number'){
   if(!validNumber(value)){issues.push({...issue('TYPE_MISMATCH',path),expectedType:'number',actualType:actualType(value)});return 0;}
   return value;
+ }
+ if(field.type==='date'){
+  if(typeof value!=='string'){issues.push({...issue('TYPE_MISMATCH',path),expectedType:'date',actualType:actualType(value)});return '';}
+  if(mode==='prepared'){
+   if(validCalendarDate(value)||value===''&&!field.required&&!own(field,'default'))return value;
+  }else{
+   const date=normalizeReportDate(value,field.timeZone);
+   if(date!==undefined)return date;
+  }
+  issues.push(issue('INVALID_DATA',path,'Use a valid calendar date or a timestamp with an offset'));
+  return '';
  }
  if(field.type==='string'){
   if(typeof value!=='string'){issues.push({...issue('TYPE_MISMATCH',path),expectedType:'string',actualType:actualType(value)});return '';}

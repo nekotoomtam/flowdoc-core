@@ -88,7 +88,7 @@ export function buildImageParagraph(intent: ExportIntent, nodeId: string, scope 
 /** All metadata/budgets are checked before opening the first referenced stream. */
 export async function prepareDocxImages(document: ResolvedDocument, input: PdfImageProvider, fontBytes: number, signal?: AbortSignal, omitted: ReadonlySet<string> = new Set()): Promise<ResourceImage[]> {
     const graphs = [document.nodes, ...(document.sections ?? []).flatMap(s => [s.header, s.footer]).filter(b => b !== undefined).map(b => b.nodes)];
-    const ids = new Set(graphs.flatMap((g, i) => Object.values(g).filter(n => n.type === 'image' && !(i === 0 && omitted.has(n.id))).map(n => n.props.resourceId)));
+    const ids = new Set(graphs.flatMap((g, i) => Object.values(g).filter(n => n.type === 'image').filter(n => i !== 0 || !omitted.has(n.id)).map(n => n.props.resourceId)));
     let provider: PdfImageProvider;
     try {
         provider = snapshotImageProvider(input);

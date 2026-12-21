@@ -1,0 +1,14 @@
+[package]
+name = "document_state"
+version = "0.1.0"
+edition = "2021"
+[lib]
+path = "state.rs"
+crate-type = ["cdylib"]
+[dependencies]
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+[profile.release]
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1

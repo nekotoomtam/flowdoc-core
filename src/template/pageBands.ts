@@ -22,19 +22,26 @@ export function validatePageBand(b:any,styles:any,path:string,resolved=false,sco
  if(own(b,'gap')&&!bandLength(b.gap))fail(path+'.gap');
  if(own(b,'sizing')){const s=b.sizing;if(!object(s)||!['content','fixed'].includes(s.mode))fail(path+'.sizing');else if(s.mode==='fixed'){if(!keys(s,['mode','height'])||!bandLength(s.height)||toPt(s.height)<minimum)fail(path+'.sizing.height');}else{if(!keys(s,['mode','minHeight','maxHeight']))fail(path+'.sizing');for(const k of ['minHeight','maxHeight'])if(own(s,k)&&(!bandLength(s[k])||toPt(s[k])<minimum))fail(path+'.sizing.'+k);if(bandLength(s.minHeight)&&bandLength(s.maxHeight)&&toPt(s.minHeight)>toPt(s.maxHeight))fail(path+'.sizing');}}
  const empty={type:'object' as const,fields:{}};
- if(!resolved){validateSchemas(b.inputSchema,path+'.inputSchema',issues,false,true,true);if(object(b.inputSchema?.fields))for(const [key,f] of Object.entries(b.inputSchema.fields))if(!object(f)||!['string','number','image','link'].includes(f.type))fail(path+'.inputSchema.fields.'+key);}
+ if(!resolved){validateSchemas(b.inputSchema,path+'.inputSchema',issues,false,true,true);if(object(b.inputSchema?.fields))for(const [key,f] of Object.entries(b.inputSchema.fields))if(!object(f)||!['string','number','date','image','link'].includes(f.type))fail(path+'.inputSchema.fields.'+key);}
  const f=resolved?{rootIds:b.rootIds,nodes:b.nodes}:b.fragment;
  if(!object(f)||!keys(f,['rootIds','nodes'])||!Array.isArray(f.rootIds)||!object(f.nodes)){fail(path+'.fragment');return issues;}
  if(own(b,'firstPageOnly')&&(!Array.isArray(b.firstPageOnly)||new Set(b.firstPageOnly).size!==b.firstPageOnly.length||b.firstPageOnly.some((id:unknown)=>typeof id!=='string'||!f.rootIds.includes(id))))fail(path+'.firstPageOnly');
- const referenced=new Set<string>(),cellChildren=new Set<string>();
- for(const n of Object.values(f.nodes))if(object(n)&&['table-cell','frame'].includes(n.type)&&Array.isArray(n.childIds))for(const id of n.childIds)cellChildren.add(id);
+ const referenced=new Set<string>(),cellChildren=new Set<string>(),frameChildren=new Set<string>();
+ for(const n of Object.values(f.nodes)){
+  if(object(n)&&Array.isArray(n.childIds)){
+   if(n.type==='table-cell')for(const id of n.childIds)cellChildren.add(id);
+   if(n.type==='frame')for(const id of n.childIds)frameChildren.add(id);
+  }
+ }
  for(const [id,n] of Object.entries(f.nodes)){
   if(!object(n)||n.id!==id||!name(id)){fail(path+'.nodes.'+id);continue;}
   if(n.type==='columns'){
    if(!f.rootIds.includes(id)||!keys(n,['id','type','props','columns'])||!object(n.props)||!keys(n.props,['gap'])||(own(n.props,'gap')&&!bandLength(n.props.gap))||!Array.isArray(n.columns)||!n.columns.length){fail(path+'.nodes.'+id);continue;}
    for(const c of n.columns){if(!object(c)||!keys(c,['weight','childIds'])||typeof c.weight!=='number'||!Number.isFinite(c.weight)||c.weight<=0||!Array.isArray(c.childIds)){fail(path+'.nodes.'+id);continue;}for(const child of c.childIds){if(!['text-block','image','line','frame'].includes(f.nodes[child]?.type)||referenced.has(child)||f.rootIds.includes(child))fail(path+'.nodes.'+id);referenced.add(child);}}
   }else if(!['text-block','image','line','table','table-row','table-cell','frame'].includes(n.type))fail(path+'.nodes.'+id);
-  if(n.type==='text-block'&&cellChildren.has(id)&&Array.isArray(n.children)&&n.children.some(c=>object(c)&&c.type==='system-page-field'))fail(path+'.nodes.'+id+'.children');
+  if(n.type==='text-block'&&Array.isArray(n.children)&&n.children.some(c=>object(c)&&c.type==='system-page-field')){
+   if(frameChildren.has(id)||cellChildren.has(id)&&n.props?.pageFieldLayout!=='compact')fail(path+'.nodes.'+id+'.children');
+  }
   if(n.type==='text-block'&&object(n.props)&&(own(n.props,'toc')||own(n.props,'anchorId')||n.props.heightMode==='fixed'))fail(path+'.nodes.'+id+'.props');
  }
  if(f.rootIds.some((id:string)=>f.nodes[id]?.type==='frame'))fail(path+'.rootIds');

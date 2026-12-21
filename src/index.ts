@@ -1,4 +1,6 @@
 export { loadBundledResources } from './runtime/loadBundledResources.js';
+export {layoutPreviewInSlices,layoutPreviewWindow} from './layout/slicedPreview.js';
+export type {TableProgress} from './layout/documentFlow.js';
 export {normalizeOutputName} from './template/outputName.js';
 export type {StrokeKind,BorderStroke,TableBorderSide} from './composition/strokeStyle.js';
 export {loadLibraryFonts} from './fonts/resources.js';
@@ -24,12 +26,13 @@ export {composeDocument} from './composition/composeDocument.js';
 export {composeTaskDocument} from './composition/composeTaskDocument.js';
 export type {TemplateDefinition,ValidatedTemplate,Format,Fragment,Repeat,CellRepeat,ObjectSchema,StringField,ImageField,TemplateImageBlock,ArrayField,FieldRef,TemplateNode} from './template/types.js';
 export type {PreparedInput,PreparedData} from './data/types.js';
-export type {DocumentNode,PageBreak,Table,TableRow,TableCell} from './composition/resolvedDocument.js';
+export type {DocumentNode,ColumnsBlock,PageBreak,Table,TableRow,TableCell} from './composition/resolvedDocument.js';
 export type {ImageBlock} from './composition/resolvedDocument.js';
 export type {PreparedPdfImage,PdfImageResources} from './pdf/imageResources.js';
 
 export type {BoundLink} from './composition/linkContract.js';
 export type {LinkField,ScalarBinding,TemplateLink,TemplateInline} from './template/types.js';
+export type {DateField,DateDisplay} from './template/types.js';
 
 export type {ContentsBlock,ContentsScope} from './composition/resolvedDocument.js';
 

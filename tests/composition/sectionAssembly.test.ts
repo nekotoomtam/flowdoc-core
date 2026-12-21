@@ -1,6 +1,7 @@
 import {it,expect} from 'vitest';
 import {validateTemplate,prepareGeneration,composeDocument,normalizeTaskInput,composeTaskDocument} from '../../src/index.js';
 import {assemblyTemplate,assemblyRequest} from '../helpers/assembly.js';
+import {columnTemplate,columnRequest,result} from '../helpers/bodyColumns.js';
 import {areaCover} from '../helpers/areaCover.js';
 const take=(r:any)=>{expect(r.ok,JSON.stringify(r)).toBe(true);if(!r.ok)throw Error(JSON.stringify(r));return r.value;};
 const value=(v:any):any=>({async kind(){return Array.isArray(v)?'array':v&&typeof v==='object'?'object':'scalar'},async scalar(){return v},async byteLength(){return Buffer.byteLength(JSON.stringify(v))},async *properties(){for(const[k,x]of Object.entries(v))yield[k,value(x)]},async *elements(){for(const x of v)yield value(x)}});
@@ -103,4 +104,16 @@ it('derives Winner SAY text independently and identically for direct and task as
  q.sections[0].data.name='1.5';
  expect(prepareGeneration(v,q).ok).toBe(false);
  expect((await task({data:q.data,sections:q.sections})).ok).toBe(false);
+});
+
+it('preserves body column child IDs and values when replaying a stored task',async()=>{
+ const t=columnTemplate(),v=result(validateTemplate(t)),request=columnRequest(t);
+ const direct=result(composeDocument(v,result(prepareGeneration(v,request))));
+ const raw={data:{...request.data,logo:{key:'logo',source:{type:'part'}}},sections:request.sections};
+ let text='';
+ result(await normalizeTaskInput(v,value(raw),{write:async c=>{text+=c},images:{
+  collect:async()=>{},seal:async()=>{},
+  resolve:async()=>({kind:'task-image',version:1,availability:'available',assetId:request.data.logo}),
+ }}));
+ expect(result(await composeTaskDocument(v,value(JSON.parse(text))))).toEqual(direct);
 });

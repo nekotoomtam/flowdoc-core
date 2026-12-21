@@ -25,6 +25,7 @@ export function createTextRuntime(resources:Pick<ExportResources,'fonts'|'shaper
  const abort=()=>{void close().catch(()=>{});};
  const check=()=>{if(closed)throw Error('Text runtime closed');signal?.throwIfAborted();segmenter?.assertUsable();for(const s of sessions.values())s.assertUsable();};
  runtime={
+  nativeCellBatch:true,
   fontId:style=>selectFont(style,resources.fonts).id,
   close,
   async breaks(text){

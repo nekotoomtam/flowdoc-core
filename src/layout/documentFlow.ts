@@ -12,7 +12,9 @@ import { continuationBand } from '../template/pageBands.js';
 import { measurePageBand, selectPageBands, type MeasuredBand } from './pageBands.js';
 import type { BandMode } from '../template/types.js';
 import { measureFixedTextBlock } from './fixedTextBlock.js';
-import { cellTableFlow } from './cellTableFlow.js';
+import {flowBodyColumns} from './bodyColumns.js';
+import type {MeasuredCellItem} from './measureCellContent.js';
+import { cellTableFlow, type CellTablePageSink } from './cellTableFlow.js';
 import {legacyTableStrokeGeometry,resolveTableStroke,tableStrokeEnvelope,strokePaintProps} from '../composition/strokeStyle.js';
 import {tableStartHeight}from'./tableStart.js';
 import { collectContents } from '../composition/contents.js';
@@ -27,7 +29,8 @@ import { measureText } from './measureText.js';
 import type { MeasuredLine } from './measureText.js';
 import type { PdfImageMetadata } from '../pdf/streamResources.js';
 const epsilon = 1e-6;
-export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
+export type TableProgress={closedPages:number;tableId:string;measuredRows:number;retainedRows:number};
+export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, images: PdfImageMetadata = {},bounds?:{rows?:{start?:import('./slicedPreview.js').PageCursor;hasMore:boolean;save:(point:import('./slicedPreview.js').PageCursor)=>void;exhausted:()=>never};pauseTable?:(progress:TableProgress)=>Promise<void>;tablePass?:import('./cellTableFlow.js').TablePass;maxPages:number;maxImagePlacements?:number;signal?:AbortSignal|undefined;onPageClosed?:(partial:DrawDocument)=>void;onSectionEnd?:(extent:{y:number;top:number;bottom:number})=>void}): Promise<DrawDocument> {
     const warnings: Issue[] = [];
     const omittedNodeIds=new Set<string>();
     let fixed:{instance:FormatInstance;start:number;end:number}|undefined;
@@ -69,7 +72,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
     const pageFieldSlots: PageFieldSlot[] = [];
     let hideNumbers = false;
     const pages: DrawPage[] = [];
-    let current!: DrawPage, y = top, serial = 0;
+    let current!: DrawPage, y = top, serial = bounds?.rows?.start?.serial??0;
     let imagePlacements=0;
     const addImage=(image:DrawImage)=>{
         bounds?.signal?.throwIfAborted();
@@ -161,36 +164,68 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         throw new LayoutError(id, 'Expected a TextBlock'); return n.children.some(child => child.type === 'text' && (child.textStyleId || child.styleOverride))
             ? measureStyledCell(n, d.styles, width, runtime)
             : measureText(n, d.styles[n.props.textStyleId]!, width, runtime); };
+    const emitItem = (item:MeasuredCellItem, x:number, at:number, width:number) => {
+        if (item.kind === 'text-line') {
+            emitLine(item.line, x, at);
+            return;
+        }
+        if(item.kind==='rule'){
+            const border=ruleBorder(item.nodeId,item.rule,x,at);
+            if(border)(current.borders??=[]).push(border);
+            return;
+        }
+        if(item.kind==='frame')throw new LayoutError(item.nodeId,'Frame requires a page band cell');
+        const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : undefined;
+        if (!image)
+            return;
+        const fw = item.frameWidth, fh = item.heightPt, scale = Math.min(fw / image.width, fh / image.height), iw = image.width * scale, ih = image.height * scale;
+        const frameLeft = x + (item.align === 'right' ? width - fw : item.align === 'center' ? (width - fw) / 2 : 0);
+        addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
+    };
+    const tablePaint=(t:Table,bounded:boolean):Pick<CellTablePageSink,'fill'|'emitItem'|'border'>=>({
+        fill(xPt, yPt, widthPt, heightPt, color, nodeId) { current.fills ??= []; current.fills.push({ xPt, yPt, widthPt, heightPt, color, nodeId }); },
+        emitItem, border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke=resolveTableStroke(t,'insideHorizontal')) {
+            if(!legacyTableStrokeGeometry(t)){
+                const half=tableStrokeEnvelope(t)/2,minX=bounded?left:0,maxX=bounded?left+available:current.widthPt,minY=bounded?fixed!.start:0,maxY=bounded?limit():current.heightPt;
+                if(maxX-minX<half*2||maxY-minY<half*2)throw new LayoutError(nodeId,'Stroke exceeds available frame');
+                x1Pt=Math.max(minX+half,Math.min(maxX-half,x1Pt));x2Pt=Math.max(minX+half,Math.min(maxX-half,x2Pt));y1Pt=Math.max(minY+half,Math.min(maxY-half,y1Pt));y2Pt=Math.max(minY+half,Math.min(maxY-half,y2Pt));
+                if(Math.hypot(x2Pt-x1Pt,y2Pt-y1Pt)<=epsilon)throw new LayoutError(nodeId,'Styled stroke does not fit available frame');
+            }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
+            current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
+    });
     const table = async (t: Table) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
-            await cellTableFlow(d, t, runtime, {bounded, omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
-                fill(xPt, yPt, widthPt, heightPt, color, nodeId) { current.fills ??= []; current.fills.push({ xPt, yPt, widthPt, heightPt, color, nodeId }); },
-                emitItem(item, x, at, width) {
-                    if (item.kind === 'text-line') {
-                        emitLine(item.line, x, at);
-                        return;
+            // Shift the entire grid, including repeated headings, fills and borders.
+            // The page clip and the available width remain in section coordinates.
+            const offset=t.props.tableOffsetRatio===undefined?0:
+                Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
+            await cellTableFlow(d, t, runtime, {bounded,
+                ...(bounds?.rows?{source:{...bounds.rows,save:point=>bounds.rows!.save({...point,serial,page:pages.length})}}:{}),
+                ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
+                    bounds.signal?.throwIfAborted();
+                    await bounds.pauseTable!({closedPages:pages.length-1,tableId:t.id,measuredRows,retainedRows});
+                    bounds.signal?.throwIfAborted();
+                }}:{}),
+                ...(bounds?.tablePass?.table===t?{pass:bounds.tablePass}:{}),
+                reusePage(index,tail){
+                    const pass=bounds?.tablePass,prior=pass?.previous?.draw.pages;
+                    if(!pass||!prior||index!==pages.length-1||current.commands.length||
+                        prior[index]?.commands[0]?.id!=='run-'+serial)return false;
+                    // Page numbering is assigned after layout. Never assign it
+                    // into a page shell held by an earlier revision.
+                    const limit=tail?prior.length:index+1;
+                    pages.pop();
+                    for(let i=index;i<limit;i++){
+                        current={...prior[i]!};
+                        serial+=current.commands.length;
+                        pages.push(current);
+                        pass.reused++;
                     }
-                    if(item.kind==='rule'){
-                        const border=ruleBorder(item.nodeId,item.rule,x,at);
-                        if(border)(current.borders??=[]).push(border);
-                        return;
-                    }
-                    if(item.kind==='frame')throw new LayoutError(item.nodeId,'Frame requires a page band cell');
-                    const image = Object.hasOwn(images, item.resourceId) ? images[item.resourceId] : undefined;
-                    if (!image)
-                        return;
-                    const fw = item.frameWidth, fh = item.heightPt, scale = Math.min(fw / image.width, fh / image.height), iw = image.width * scale, ih = image.height * scale;
-                    const frameLeft = x + (item.align === 'right' ? width - fw : item.align === 'center' ? (width - fw) / 2 : 0);
-                    addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
-                }, border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke=resolveTableStroke(t,'insideHorizontal')) {
-                    if(!legacyTableStrokeGeometry(t)){
-                        const half=tableStrokeEnvelope(t)/2,minX=bounded?left:0,maxX=bounded?left+available:current.widthPt,minY=bounded?fixed!.start:0,maxY=bounded?limit():current.heightPt;
-                        if(maxX-minX<half*2||maxY-minY<half*2)throw new LayoutError(nodeId,'Stroke exceeds available frame');
-                        x1Pt=Math.max(minX+half,Math.min(maxX-half,x1Pt));x2Pt=Math.max(minX+half,Math.min(maxX-half,x2Pt));y1Pt=Math.max(minY+half,Math.min(maxY-half,y1Pt));y2Pt=Math.max(minY+half,Math.min(maxY-half,y2Pt));
-                        if(Math.hypot(x2Pt-x1Pt,y2Pt-y1Pt)<=epsilon)throw new LayoutError(nodeId,'Styled stroke does not fit available frame');
-                    }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
-                    current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
+                    return true;
+                },
+                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
+                ...tablePaint(t,bounded),
             });
             if(bounded)y+=.25;
             return;
@@ -202,7 +237,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             continue;
         hideNumbers = "numbering" in section && section.numbering?.visibility === 'hide';
         sectionId = section.sectionId;
-        sectionPageIndex = 0;
+        sectionPageIndex = bounds?.rows?.start?.page??0;
         cover = section.role === 'cover';
         pageRole = cover ? 'cover' : section.sourceKind === 'blank' ? 'blank' : 'body';
         setPage(section.page);
@@ -247,6 +282,10 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 if (modes[`${k}Mode`] !== 'continuation') bands[k] = await measure(b, 'first');
                 if (modes[`${k}Mode`] !== 'first') continuationBands[k] = continuation === b && bands[k] ? bands[k] : await measure(continuation, 'continuation');
             }
+        // Preserve absolute indexes for bindings and the page limit. These
+        // shells contain no drawing data and never become current.
+        if(bounds?.rows?.start)while(pages.length<sectionPageIndex)
+            pages.push({widthPt,heightPt,backgroundColor:'FFFFFF',sectionId,commands:[]});
         nextPage();
         let pendingBreak = false;
         let previousRoot:string|undefined;
@@ -283,7 +322,16 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     if(y+required>bottom+epsilon&&y>top+epsilon)nextPage();
                 }
             }
-            if (n?.type === 'table') {
+            if (n?.type === 'columns') {
+                await flowBodyColumns(d,n,runtime,{
+                    left,width:available,signal:bounds?.signal,nextPage,emit:emitItem,
+                    get top(){return top;},tablePaint:t=>tablePaint(t,false),
+                    get y(){return y;},set y(value){y=value;},
+                    get bottom(){return bottom;},
+                    get nextCapacity(){const g=geometry(sectionPageIndex);return g.bottom-g.top;},
+                });
+            }
+            else if (n?.type === 'table') {
                 if(previous&&d.nodes[previous]?.type==='table'){
                     const gap=runtime.spacingProbe?.tableBoundaryPt?.(previous,id)??0;
                     if(!Number.isFinite(gap)||gap<0||gap>100)throw new LayoutError(id,'Invalid spacing probe table boundary');
@@ -401,7 +449,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         while(position<section.rootIds.length||fi<instances.length){
             if(ending?.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
             const f=instances[fi];
-            if(!f||f.rootStartIndex!==position){await renderRoot(section.rootIds[position++]!);continue;}
+            if(!f||f.rootStartIndex!==position){
+                await renderRoot(section.rootIds[position++]!);
+                if(bounds?.tablePass?.done)break;
+                continue;
+            }
             fi++;
             if(f.sizing.mode==='auto'){for(const id of f.rootIds)await renderRoot(id);position+=f.rootIds.length;continue;}
             if(pendingBreak){if(y>top+epsilon)nextPage();pendingBreak=false;}

@@ -19,13 +19,20 @@ export function concreteFontBounds(intent: ExportIntent, fontId: string, sizeHal
     const units = b.readUInt16BE(head.o + 18), size = sizeHalfPoints / 2, maxWidth = Math.max(b.readUInt16BE(h!.o + 10), b.readInt16BE(head.o + 40) - b.readInt16BE(head.o + 36)) / units * size, maxHeight = Math.max(b.readInt16BE(head.o + 42) - b.readInt16BE(head.o + 38), b.readInt16BE(h!.o + 4) - b.readInt16BE(h!.o + 6) + Math.max(0, b.readInt16BE(h!.o + 8)), b.readUInt16BE(os.o + 74) + b.readUInt16BE(os.o + 76)) / units * size;
     return { maxWidth, maxHeight };
 }
-export function textEnvelope(intent: ExportIntent, nodeId: string, scope: string, width: number) {
+export function textEnvelope(intent: ExportIntent, nodeId: string, scope: string, width: number, singleLine = false) {
     const block = intent.textBlocks.find(t => t.nodeId === nodeId && t.scope === scope)!, style = required(intent.styles[block.styleId], 'styles'), { maxWidth, maxHeight } = concreteFontBounds(intent, style.font.id, style.sizeHalfPoints);
     const lines = block.text.split('\n'), fields = block.spans.filter(s => s.type === 'system-page-field').length;
+    const compactError = 'Compact page text must fit one reserved line';
+    if (singleLine && lines.length !== 1)
+        fail('DOCX_GEOMETRY_UNREPRESENTABLE', scope + '.' + nodeId, compactError, nodeId);
     const digits = fieldDigitBudget(intent);
     if (lines.some(line => (line.length + fields * digits) * maxWidth > width)) {
         const measured=measuredReadingExtent(intent,scope,nodeId,width);
-        if(measured)return measured.height;
+        if (measured) {
+            if (singleLine && measured.lines !== 1)
+                fail('DOCX_GEOMETRY_UNREPRESENTABLE', scope + '.' + nodeId, compactError, nodeId);
+            return measured.height;
+        }
         fail('DOCX_CAPABILITY_UNSUPPORTED', scope + '.' + nodeId, 'Wrapping is outside the provisional band/cover envelope');
     }
     return lines.length * Math.max(style.line.twips / 20, maxHeight);

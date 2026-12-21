@@ -1,0 +1,16 @@
+[package]
+name = "flowdoc-shared-text-trial"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rustybuzz = "=0.20.1"
+icu_segmenter = "=2.2.0"
+
+[profile.release]
+opt-level = 3
+panic = "abort"

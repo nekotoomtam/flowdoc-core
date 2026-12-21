@@ -5,7 +5,7 @@ import type {ResolvedDocument} from './resolvedDocument.js';
 import { validateNumbering } from '../template/pageNumbering.js';
 import { validatePageBand } from '../template/pageBands.js';
 import { validateDestinations } from './linkContract.js';
-import { validateGraph } from '../template/validateGraph.js';
+import { validateGraphWithIds } from '../template/validateGraph.js';
 import { isJson } from '../template/checks.js';
 import {isFontSelection} from '../fonts/validateSelection.js';
 import type { Issue } from '../result.js';
@@ -15,6 +15,18 @@ const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'ob
 const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const name = (v: unknown) => typeof v === 'string' && v.length > 0;
 function keys(v: Record<string, unknown>, allowed: string[]) { return Object.keys(v).every(k => allowed.includes(k)); }
+// Preserve independent sourceMap diagnostics even if graph validation
+// short-circuited before it could visit every text child.
+function collectIdsAfterGraphError(nodes: Record<string, unknown>): ReadonlySet<string> {
+    const ids = new Set<string>(Object.keys(nodes));
+    for (const n of Object.values(nodes))
+        if (object(n) && n.type === 'text-block' && Array.isArray(n.children))
+            for (const c of n.children)
+                if (object(c) && typeof c.id === 'string')
+                    ids.add(c.id);
+    return ids;
+}
+
 // Validation guards untrusted JSON before typed layout; no implicit coercions.
 export function validateResolvedDocument(input: unknown): Issue[] {
     const issues: Issue[] = [];
@@ -40,13 +52,9 @@ export function validateResolvedDocument(input: unknown): Issue[] {
         return issues;
     }
     const empty = { type: 'object' as const, fields: {} };
-    issues.push(...validateGraph({ rootIds: d.rootIds, nodes: d.nodes }, { pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s: any) => s?.sourceKind === 'authored').flatMap((s: any) => Array.isArray(s.rootIds) ? s.rootIds.filter((id: string) => d.sourceMap[id]?.origin === 'authored') : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, 'document').map(i => ({ ...i, code: 'LAYOUT_FAILED' })));
-    const ids = new Set<string>(Object.keys(d.nodes));
-    for (const n of Object.values(d.nodes))
-        if (object(n) && n.type === 'text-block' && Array.isArray(n.children))
-            for (const c of n.children)
-                if (object(c) && typeof c.id === 'string')
-                    ids.add(c.id);
+    const graph = validateGraphWithIds({ rootIds: d.rootIds, nodes: d.nodes }, { bodyColumns: true, pageBreaks: true, allowEmptyRoots: true, heightModes: true, fixedRootIds: Array.isArray(d.sections) ? d.sections.filter((s: any) => s?.sourceKind === 'authored').flatMap((s: any) => Array.isArray(s.rootIds) ? s.rootIds.filter((id: string) => d.sourceMap[id]?.origin === 'authored') : []) : [], styles: d.styles, globalSchema: empty, localSchema: empty, repeats: [], resolved: true, rowGroups: true, images: true, merged: true, links: true, contents: true, scopedContents: true, cellContent: true }, 'document');
+    issues.push(...graph.issues.map(i => ({ ...i, code: 'LAYOUT_FAILED' })));
+    const ids = graph.ids ?? collectIdsAfterGraphError(d.nodes);
     for (const [id, s] of Object.entries(d.sourceMap)) {
         if (object(s) && ['areaId', 'areaEntryIndex', 'areaFormatId'].some(k => Object.hasOwn(s, k)) && (!name(s.areaId) || s.areaId.includes('~') || !name(s.areaFormatId) || s.areaFormatId.includes('~') || !Number.isSafeInteger(s.areaEntryIndex) || s.areaEntryIndex < 0))
             fail('sourceMap.' + id);
@@ -166,6 +174,21 @@ function validateSections(d: Record<string, any>, issues: Issue[]): void {
                 for (const c of n.children)
                     if (object(c))
                         members.set(c.id, s.sectionId);
+            if (n.type === 'table' && n.props?.tableOffsetRatio !== undefined &&
+                (s.role !== 'body' || s.sourceKind !== 'authored' || d.sourceMap[id]?.areaId !== undefined))
+                fail(p + '.rootIds');
+            if (n.type === 'columns' && Array.isArray(n.columns)) {
+                if (s.role !== 'body' || s.sourceKind !== 'authored' || d.sourceMap[id]?.areaId !== undefined)
+                    fail(p + '.rootIds');
+                for (const column of n.columns) {
+                    if (!object(column) || !Array.isArray(column.childIds)) continue;
+                    for (const child of column.childIds) {
+                        if (!name(child)) continue;
+                        if (d.sourceMap[child]?.areaId !== undefined) fail('sourceMap.' + child);
+                        pending.push(child);
+                    }
+                }
+            }
             for (const key of ['rowIds', 'cellIds', 'childIds'])
                 if (Array.isArray(n[key]))
                     pending.push(...n[key]);

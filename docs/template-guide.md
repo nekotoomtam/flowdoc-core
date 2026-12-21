@@ -1,10 +1,26 @@
-# FlowDoc Core 0.6.1 template entrypoint
+# FlowDoc Core 0.6.2 template entrypoint
 
 ## Authority Boundary
 
 Owner: flowdoc-core. This file locates this package's implemented contract and runnable examples. Project Control owns the complete cross-repository authoring documentation and release acceptance; this guide does not publish templates or certify visual output.
 
-Package 0.6.1 includes optional
+For an authored body, a `columns` block uses weighted columns with independent
+`childIds` and an optional `props.gap`. A body table can set
+`props.tableOffsetRatio` to position it in the remaining horizontal space.
+A table can be a direct child of one body column. Fit the sum of its grid
+widths within that column after subtracting gaps and distributing weights.
+The offset uses only the space left inside that column. A long grid continues
+on later pages independently of completed content in adjacent columns.
+Native DOCX inserts an editable grid inside the column with a trailing paragraph.
+
+This placement excludes row groups and `extendVerticalBordersToBodyEnd`.
+It does not allow nested grids in cells or change header and footer rules.
+See `tests/helpers/bodyColumns.ts`, `tests/layout/bodyColumns.test.ts`,
+`tests/docx/bodyColumns.test.ts` and `tests/docx/tableOffset.test.ts`.
+Use the normal template validator for supported content and dimensions.
+The Rust table-state experiment adds no template fields or runtime dependency.
+
+Package 0.6.2 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
 Ordinary pt rendering is unchanged. See the root README for the exact native
@@ -56,6 +72,19 @@ Local scope follows the occurrence, not definition ID. Empty scopes add no page;
 an entirely empty body is refused. Number slots are filled from actual target
 numbering in one layout pass. Service/plugin support requires separate acceptance;
 this Core contract does not update installed consumers.
+
+### Date fields
+
+Declare a `date` field in `inputSchema` and bind it with `field-ref`. Submit a
+Gregorian `YYYY-MM-DD` or an ISO timestamp with `Z` or an explicit offset.
+Core stores the calendar day in the prepared snapshot. A timestamp uses the
+field's `timeZone` (an IANA zone or `UTC`), with `Asia/Bangkok` as the default.
+Omit a blank optional date to use the field default when one is defined.
+Supply a value for each required date.
+
+Set `dateDisplay` on the field reference to `iso` for `2026-12-02`, `dmy` for
+`02/12/2026`, or `th-short` for `2 ธ.ค. 2569`. The display setting leaves the
+stored calendar day in Gregorian form.
 
 ### Frames in page bands
 

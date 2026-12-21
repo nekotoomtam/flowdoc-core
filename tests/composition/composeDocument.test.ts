@@ -1,7 +1,8 @@
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {validateTemplate} from '../../src/template/validateTemplate.js';
 import {prepareGeneration} from '../../src/data/prepareGeneration.js';
+import * as links from '../../src/composition/linkContract.js';
 import {composeDocument} from '../../src/composition/composeDocument.js';
 import {validateResolvedDocument} from '../../src/composition/validateResolvedDocument.js';
 const fixture=()=>JSON.parse(readFileSync('fixtures/srs-basic/template.json','utf8'));
@@ -45,3 +46,43 @@ it.each([
  ['unknown normalized key',(p:any)=>p.data.extra='bad'],['bad warnings',(p:any)=>p.warnings=[{code:'fake'}]],
  ['missing default',(p:any)=>delete p.sections[0].data.details.entries[1].data.items[0].remark],
 ])('rejects malformed prepared snapshot: %s',(_label,mutate)=>{const {v,p}=setup();mutate(p);const r=composeDocument(v,p);expect(r.ok).toBe(false);if(!r.ok)expect(r.issues.every(i=>i.code==='INVALID_DATA')).toBe(true);});
+
+it('checks destinations once and validates inline source IDs on every call',()=>{
+ const {v,p}=setup();
+ const destinations=vi.spyOn(links,'validateDestinations');
+ try {
+  const result=composeDocument(v,p);
+  expect(result.ok).toBe(true);
+  expect(destinations).toHaveBeenCalledTimes(1);
+  if(!result.ok)return;
+  const d=result.value;
+  const text=Object.values(d.nodes).find(n=>n.type==='text-block'&&n.children.length);
+  if(text?.type!=='text-block')throw Error('missing text fixture');
+  const child=text.children[0]!;
+  const oldId=child.id;
+  expect(d.sourceMap[oldId]).toBeDefined();
+  child.id='new-id';
+  expect(validateResolvedDocument(d)).toContainEqual(expect.objectContaining({code:'LAYOUT_FAILED',path:'sourceMap.'+oldId}));
+  expect(destinations).toHaveBeenCalledTimes(1);
+ } finally {
+  destinations.mockRestore();
+ }
+});
+
+it('keeps the original sourceMap errors and order when a malformed node hides its children',()=>{
+ const {v,p}=setup(),result=composeDocument(v,p);
+ if(!result.ok)throw Error('composition failed');
+ const d=result.value;
+ const text=Object.values(d.nodes).find(n=>n.type==='text-block'&&n.children.length);
+ if(text?.type!=='text-block')throw Error('missing text fixture');
+ const key=text.id;
+ text.id='different-from-key';
+ d.sourceMap.unknown=d.sourceMap[text.children[0]!.id]!;
+ const issues=validateResolvedDocument(d);
+ // The unknown key fails both the source index and section membership.
+ expect(issues).toEqual([
+  {code:'LAYOUT_FAILED',path:'document.nodes.'+key,nodeId:key,message:'Invalid or unsupported value'},
+  {code:'LAYOUT_FAILED',path:'sourceMap.unknown',message:'Invalid or unsupported resolved document value'},
+  {code:'LAYOUT_FAILED',path:'sourceMap.unknown',message:'Invalid section membership or page'},
+ ]);
+});

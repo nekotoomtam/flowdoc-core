@@ -1,6 +1,33 @@
 # FlowDoc Core
 
-The Core package version on the default branch is `0.6.1`.
+Core `0.6.2` supports tables inside authored body columns, table
+offsets and incremental Preview layout. Each table must fit its own column.
+The TypeScript layout path continues long tables across pages. Native DOCX
+keeps the grid editable. See [the template guide](docs/template-guide.md)
+for placement limits. Use the source commit and package checksum to
+verify the package against the Service vendor manifest. To check a rollout,
+open a table in a body column and verify the table boundaries in both PDF and DOCX.
+For rollback, restore the previous matching consumer and Core package together.
+
+The package exports `layoutPreviewInSlices` and `layoutPreviewWindow` for the
+Service preview renderer. The package verification stage uses the Service Python
+image and the pinned fontTools dependency for native text measurements.
+
+The isolated `native/table-state-trial` experiment retains a validated,
+simple table window and tests two opening pages against the browser layout.
+It requires Node 24, Rust with the wasm32-unknown-unknown target and the
+locked Cargo dependencies. It is excluded from the npm package and exports.
+Run these commands at the repository root to compare synthetic geometry,
+document state, edits and rejection of invalid patches with fixed font metrics.
+
+```sh
+npm run build
+cargo build --locked --target wasm32-unknown-unknown --release --manifest-path native/table-state-trial/Cargo.toml --target-dir native/target
+node native/table-state-trial/parity.mjs native/target/wasm32-unknown-unknown/release/document_state.wasm
+```
+
+This check covers a 64-row opening window. It does not certify full documents,
+interactive performance, release readiness or support for arbitrary tables.
 
 The Oracle Lab baseline adds numeric Section formulas and lookups, static
 page-band tables, per-instance page totals and native Word table pagination.
@@ -79,6 +106,11 @@ separately named static faces such as Sarabun Light. Bounded fixed page bands
 reserve native structural overhead explicitly. These are DOCX adaptations;
 the original input/PDF and release/Service pins are unchanged. See the template
 guide for receipts, native flow behavior and remaining fit limits.
+
+The development package supports model20 `date` fields. Use Gregorian `YYYY-MM-DD`
+or an ISO timestamp with an explicit offset. Core normalizes timestamps to the
+field's `timeZone`, which defaults to `Asia/Bangkok`. See the
+[date field contract](docs/template-guide.md#date-fields) for display and defaults.
 
 ## Internal task input reader
 

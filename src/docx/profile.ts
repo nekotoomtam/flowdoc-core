@@ -1,4 +1,6 @@
+import {columnGeometry} from '../composition/columnGeometry.js';
 import {resolveInlineStyle} from '../composition/resolveInlineStyle.js';
+import {validTableOffset} from '../composition/resolvedDocument.js';
 import {isPaperSize,paperSizePt} from '../composition/paperSize.js';
 import {frameBox} from '../composition/frame.js';
 import { required } from './types.js';
@@ -271,7 +273,9 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             }
             else if (n.type === 'table') {
                 keys(n, ['id', 'type', 'props', 'columns', 'rowIds', 'rowGroups'], at);
-                keys(p, ['headerRowCount', 'repeatHeaderRows', 'headerFillColor', 'borderColor', 'borderStyle','borderWidth','borders','extendVerticalBordersToBodyEnd'], at + '.props');
+                keys(p, ['headerRowCount', 'repeatHeaderRows', 'headerFillColor', 'borderColor', 'borderStyle','borderWidth','borders','extendVerticalBordersToBodyEnd','tableOffsetRatio'], at + '.props');
+                if (own(p,'tableOffsetRatio'))
+                    requireValue(!band && validTableOffset(p.tableOffsetRatio) && !p.extendVerticalBordersToBodyEnd,at+'.props.tableOffsetRatio','Expected independent body table position');
                 requireValue(tableStrokeErrors(p).length===0,at+'.props','Invalid shared table border style');
                 idList(n.rowIds, at + '.rowIds');
                 requireValue(Array.isArray(n.columns) && n.columns.length > 0 && Number.isSafeInteger(p.headerRowCount) && p.headerRowCount >= 0 && p.headerRowCount <= n.rowIds.length && typeof p.repeatHeaderRows === 'boolean', at + '.props', 'Invalid table/header');
@@ -312,7 +316,10 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                         }
                     }
                 }
-                tables.push({ nodeId: id, scope: path, sourceId: map?.[id]?.sourceId, columnTwips: grid, cells });
+                const freeTwips=Math.max(0,Math.round(available*20)-grid.reduce((a,b)=>a+b,0));
+                const position=p.tableOffsetRatio;
+                const indentTwips=position && position!==.5 && position!==1 ? Math.round(position*freeTwips) : 0;
+                tables.push({ nodeId: id, scope: path, sourceId: map?.[id]?.sourceId, columnTwips: grid, cells, ...(indentTwips?{indentTwips}:{}) });
                 for (const rid of n.rowIds)
                     visit(rid, ['table-row'], available);
             }
@@ -339,19 +346,26 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                 for(const cid of n.childIds)
                     visit(cid,['text-block'],box.innerWidth,true);
             }
-            else if (n.type === 'columns' && band) {
+            else if (n.type === 'columns') {
                 keys(n, ['id', 'type', 'props', 'columns'], at);
                 keys(p, ['gap'], at + '.props');
-                const gap = p.gap ? toPoints(p.gap) : 0;
-                requireValue(Array.isArray(n.columns) && n.columns.length > 0, at + '.columns', 'Empty weighted band');
-                const total = n.columns.reduce((a: number, c: any) => a + c.weight, 0), usable = available - gap * (n.columns.length - 1);
-                requireValue(usable > 0 && Number.isFinite(total) && total > 0, at + '.columns', 'Invalid band widths');
+                if (p.gap !== undefined) {
+                    keys(p.gap, ['unit','value'], at + '.props.gap');
+                    requireValue(toPoints(p.gap) >= 0, at + '.props.gap', 'Negative column gap');
+                }
+                requireValue(Array.isArray(n.columns) && n.columns.length > 0, at + '.columns', 'Empty columns');
+                if (n.columns.length > profile.limits.maxNodes)
+                    fail('DOCX_OUTPUT_BUDGET_EXCEEDED', at, 'Column count exceeds node budget', id);
                 for (const c of n.columns) {
                     keys(c, ['weight', 'childIds'], at + '.columns');
                     requireValue(Number.isFinite(c.weight) && c.weight > 0, at + '.columns', 'Invalid band weight');
                     idList(c.childIds, at + '.columns.childIds');
+                }
+                const geometry = columnGeometry(n, available);
+                requireValue(geometry, at + '.columns', 'Invalid column widths');
+                for (const [i,c] of n.columns.entries()) {
                     for (const cid of c.childIds)
-                        visit(cid, ['text-block', 'image', 'line', 'columns', 'frame'], usable * c.weight / total);
+                        visit(cid, band ? ['text-block','image','line','columns','frame'] : ['text-block','image','line','table'], geometry.widths[i]!);
                 }
             }
             else
@@ -359,7 +373,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
             active.delete(id);
         }
         for (const root of roots)
-            visit(root, band ? ['text-block', 'image', 'line', 'columns', 'table'] : ['text-block', 'image', 'line', 'table', 'page-break', 'table-of-contents'], !band && path === 'nodes' ? (rootWidths.get(root) ?? width) : width);
+            visit(root, band ? ['text-block', 'image', 'line', 'columns', 'table'] : ['text-block', 'image', 'line', 'columns', 'table', 'page-break', 'table-of-contents'], !band && path === 'nodes' ? (rootWidths.get(root) ?? width) : width);
         requireValue(visited.size === Object.keys(nodes).length, path, 'Unreachable nodes must not be silently dropped');
         sourceMap(map, nodes, path + '.sourceMap', knownInline);
         for (const id of roots)
@@ -426,6 +440,15 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(!members.has(c.id), 'sections', 'Multiply-owned inline');
                     members.set(c.id, section.sectionId);
                 }
+            if (n.type === 'table' && n.props.tableOffsetRatio !== undefined)
+                requireValue(section.role==='body' && section.sourceKind==='authored' && d.sourceMap[id]?.areaId===undefined, 'nodes.'+id, 'Expected authored body table');
+            if (n.type === 'columns') {
+                requireValue(section.role === 'body' && d.sourceMap[id]?.areaId === undefined, 'nodes.' + id, 'Expected authored body columns');
+                for (const c of n.columns) for (const child of c.childIds) {
+                    requireValue(d.sourceMap[child]?.areaId === undefined, 'nodes.' + child, 'Unexpected area content');
+                    pending.push(child);
+                }
+            }
             for (const key of ['rowIds', 'cellIds', 'childIds'])
                 if (n[key])
                     pending.push(...n[key]);
