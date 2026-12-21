@@ -1,12 +1,17 @@
 # FlowDoc Core
 
-The Core package version on the default branch is `0.6.1`.
-The development build supports tables inside authored body columns, table
+Core `0.6.2` supports tables inside authored body columns, table
 offsets and incremental Preview layout. Each table must fit its own column.
 The TypeScript layout path continues long tables across pages. Native DOCX
 keeps the grid editable. See [the template guide](docs/template-guide.md)
 for placement limits. Use the source commit and package checksum to
-distinguish this build from earlier packages with the same version.
+verify the package against the Service vendor manifest. To check a rollout,
+open a table in a body column and verify the table boundaries in both PDF and DOCX.
+For rollback, restore the previous matching consumer and Core package together.
+
+The package exports `layoutPreviewInSlices` and `layoutPreviewWindow` for the
+Service preview renderer. The package verification stage uses the Service Python
+image and the pinned fontTools dependency for native text measurements.
 
 The isolated `native/table-state-trial` experiment retains a validated,
 simple table window and tests two opening pages against the browser layout.

@@ -1,4 +1,4 @@
-# FlowDoc Core 0.6.1 template entrypoint
+# FlowDoc Core 0.6.2 template entrypoint
 
 ## Authority Boundary
 
@@ -20,7 +20,7 @@ See `tests/helpers/bodyColumns.ts`, `tests/layout/bodyColumns.test.ts`,
 Use the normal template validator for supported content and dimensions.
 The Rust table-state experiment adds no template fields or runtime dependency.
 
-Package 0.6.1 includes optional
+Package 0.6.2 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
 Ordinary pt rendering is unchanged. See the root README for the exact native

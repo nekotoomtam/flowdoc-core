@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, copyFileSync, readFileSync, writeFileSync, existsSync, cpSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +52,7 @@ const resolverImage='node@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920
 docker(['run','--rm','--platform','linux/amd64','--mount',`type=bind,source=${context},target=/consumer`,'--workdir','/consumer',resolverImage,'npm','install','--package-lock-only','--ignore-scripts','--no-audit','--no-fund']);
 const lock=JSON.parse(readFileSync(join(context,'package-lock.json'),'utf8'));
 const lockedCore=lock.packages['node_modules/@flowdoc/core'];
-if(!lockedCore||JSON.stringify(lockedCore.dependencies)!==JSON.stringify(corePackage.dependencies))throw Error('Consumer lock lost Core runtime dependencies');
+if(!lockedCore||!isDeepStrictEqual(lockedCore.dependencies,corePackage.dependencies))throw Error('Consumer lock lost Core runtime dependencies');
 for(const name of Object.keys(corePackage.dependencies??{}))if(!lock.packages['node_modules/'+name])throw Error('Consumer lock missing '+name);
 const consumerLockSha256=createHash('sha256').update(readFileSync(join(context,'package-lock.json'))).digest('hex');
 copyFileSync(join(context,'package-lock.json'),join(output,'consumer-package-lock.json'));
