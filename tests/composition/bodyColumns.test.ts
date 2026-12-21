@@ -38,7 +38,7 @@ it.each([
  ['shared child',(p:any)=>p.columns[0].childIds.push('recipient')],
  ['missing child',(p:any)=>p.columns[1].childIds.push('missing')],
  ['nested group',(p:any)=>p.columns[0].childIds.push('pair')],
- ['illegal table',(_:any,f:any)=>{f.rootIds.pop();f.nodes.pair.columns[0].childIds.push('items');}],
+ ['table with two owners',(_:any,f:any)=>{f.nodes.pair.columns[0].childIds.push('items');}],
  ['wrong scope',(_:any,f:any)=>f.nodes.recipient.children[0].scope='item'],
  ['cover',(_:any,f:any,s:any)=>s.role='cover'],
 ])('rejects invalid columns (%s)',(_,mutate)=>{

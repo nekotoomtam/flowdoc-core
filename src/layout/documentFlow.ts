@@ -14,7 +14,7 @@ import type { BandMode } from '../template/types.js';
 import { measureFixedTextBlock } from './fixedTextBlock.js';
 import {flowBodyColumns} from './bodyColumns.js';
 import type {MeasuredCellItem} from './measureCellContent.js';
-import { cellTableFlow } from './cellTableFlow.js';
+import { cellTableFlow, type CellTablePageSink } from './cellTableFlow.js';
 import {legacyTableStrokeGeometry,resolveTableStroke,tableStrokeEnvelope,strokePaintProps} from '../composition/strokeStyle.js';
 import {tableStartHeight}from'./tableStart.js';
 import { collectContents } from '../composition/contents.js';
@@ -182,6 +182,17 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         const frameLeft = x + (item.align === 'right' ? width - fw : item.align === 'center' ? (width - fw) / 2 : 0);
         addImage({ nodeId: item.nodeId, resourceId: item.resourceId, xPt: frameLeft + (fw - iw) / 2, yPt: at + (fh - ih) / 2, widthPt: iw, heightPt: ih });
     };
+    const tablePaint=(t:Table,bounded:boolean):Pick<CellTablePageSink,'fill'|'emitItem'|'border'>=>({
+        fill(xPt, yPt, widthPt, heightPt, color, nodeId) { current.fills ??= []; current.fills.push({ xPt, yPt, widthPt, heightPt, color, nodeId }); },
+        emitItem, border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke=resolveTableStroke(t,'insideHorizontal')) {
+            if(!legacyTableStrokeGeometry(t)){
+                const half=tableStrokeEnvelope(t)/2,minX=bounded?left:0,maxX=bounded?left+available:current.widthPt,minY=bounded?fixed!.start:0,maxY=bounded?limit():current.heightPt;
+                if(maxX-minX<half*2||maxY-minY<half*2)throw new LayoutError(nodeId,'Stroke exceeds available frame');
+                x1Pt=Math.max(minX+half,Math.min(maxX-half,x1Pt));x2Pt=Math.max(minX+half,Math.min(maxX-half,x2Pt));y1Pt=Math.max(minY+half,Math.min(maxY-half,y1Pt));y2Pt=Math.max(minY+half,Math.min(maxY-half,y2Pt));
+                if(Math.hypot(x2Pt-x1Pt,y2Pt-y1Pt)<=epsilon)throw new LayoutError(nodeId,'Styled stroke does not fit available frame');
+            }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
+            current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
+    });
     const table = async (t: Table) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
@@ -214,15 +225,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     return true;
                 },
                 omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
-                fill(xPt, yPt, widthPt, heightPt, color, nodeId) { current.fills ??= []; current.fills.push({ xPt, yPt, widthPt, heightPt, color, nodeId }); },
-                emitItem, border(x1Pt, y1Pt, x2Pt, y2Pt, nodeId, stroke=resolveTableStroke(t,'insideHorizontal')) {
-                    if(!legacyTableStrokeGeometry(t)){
-                        const half=tableStrokeEnvelope(t)/2,minX=bounded?left:0,maxX=bounded?left+available:current.widthPt,minY=bounded?fixed!.start:0,maxY=bounded?limit():current.heightPt;
-                        if(maxX-minX<half*2||maxY-minY<half*2)throw new LayoutError(nodeId,'Stroke exceeds available frame');
-                        x1Pt=Math.max(minX+half,Math.min(maxX-half,x1Pt));x2Pt=Math.max(minX+half,Math.min(maxX-half,x2Pt));y1Pt=Math.max(minY+half,Math.min(maxY-half,y1Pt));y2Pt=Math.max(minY+half,Math.min(maxY-half,y2Pt));
-                        if(Math.hypot(x2Pt-x1Pt,y2Pt-y1Pt)<=epsilon)throw new LayoutError(nodeId,'Styled stroke does not fit available frame');
-                    }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
-                    current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
+                ...tablePaint(t,bounded),
             });
             if(bounded)y+=.25;
             return;
@@ -322,6 +325,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             if (n?.type === 'columns') {
                 await flowBodyColumns(d,n,runtime,{
                     left,width:available,signal:bounds?.signal,nextPage,emit:emitItem,
+                    get top(){return top;},tablePaint:t=>tablePaint(t,false),
                     get y(){return y;},set y(value){y=value;},
                     get bottom(){return bottom;},
                     get nextCapacity(){const g=geometry(sectionPageIndex);return g.bottom-g.top;},

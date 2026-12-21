@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {columnTemplate,columnDocument,pt} from '../helpers/bodyColumns.js';
+import {laneTable,columnTemplate,columnDocument,pt} from '../helpers/bodyColumns.js';
 import {imageId} from '../docx/imageFixtures.js';
 import {documentFlow} from '../../src/layout/documentFlow.js';
 import {layoutBrowserPreview} from '../../src/browser/preview.js';
@@ -79,4 +79,30 @@ it('rejects a collapsed gap and oversized image before painting the next stack',
  n.pair.props.gap=pt(10);
  n.mark.props.width=pt(350);
  await expect(documentFlow(columnDocument(t),fakeRuntime,images)).rejects.toThrow(/width/i);
+});
+
+it('continues a right-hand grid across pages without repainting siblings or closing a page early',async()=>{
+ const t=laneTable(90),d=columnDocument(t),closed:string[]=[];
+ const draw=await layoutBrowserPreview(d,fakeRuntime,p=>{closed.push(paint(p.pages.at(-1)!));},undefined,undefined,images);
+ expect(draw.pages.length).toBeGreaterThan(1);
+ expect(closed).toEqual(draw.pages.slice(0,-1).map(paint));
+ const all=draw.pages.flatMap(page=>page.commands);
+ const find=(id:string)=>all.filter(c=>d.sourceMap[c.nodeId]?.sourceId===id);
+ expect(find('line-0')).toHaveLength(1);
+ const first=draw.pages[0]!,last=draw.pages.at(-1)!;
+ const x=toPt(d.book.page.margin.left),w=first.widthPt-x-toPt(d.book.page.margin.right);
+ const gridLeft=x+.6*(w-15)+15;
+ for(let i=0;i<90;i++){
+  const value=find('value-'+i);
+  expect(value).toHaveLength(1);
+  expect(value[0]!.bounds.xPt).toBeGreaterThan(gridLeft+79);
+  expect(value[0]!.bounds.xPt).toBeLessThan(first.widthPt-toPt(d.book.page.margin.right));
+ }
+ expect(last.commands).toContain(find('after')[0]);
+ expect(find('after')[0]!.bounds.yPt).toBeGreaterThan(find('value-89')[0]!.bounds.yPt);
+});
+it('rejects a grid wider than the lane even when it fits the page',async()=>{
+ const t=laneTable();
+ t.sections[0].source.fragment.nodes.items.columns[0].width=pt(350);
+ await expect(documentFlow(columnDocument(t),fakeRuntime,images)).rejects.toThrow(/exceed available/);
 });

@@ -42,3 +42,20 @@ export function columnDocument(t=columnTemplate()){
  const snapshot=result(prepareGeneration(v,columnRequest(t)));
  return result(composeDocument(v,snapshot));
 }
+
+export function laneTable(count=1){
+ const t=columnTemplate(),f=t.sections[0].source.fragment;
+ f.rootIds=f.rootIds.filter((id:string)=>id!=='items');
+ f.nodes.pair.columns[1].childIds.push('items');
+ f.nodes.items.columns=[{width:pt(80)},{width:pt(60)}];
+ for(let i=0;i<count;i++){
+  const row=i?'row-'+i:'row',cell=i?'cell-'+i:'cell',amount=i?'amount-'+i:'amount';
+  if(i)f.nodes.items.rowIds.push(row);
+  f.nodes[row]={...f.nodes.row,id:row,cellIds:[cell,'price-'+i]};
+  f.nodes[cell]={...f.nodes.cell,id:cell,childIds:[amount]};
+  f.nodes[amount]=paragraph(amount,'Total '+i);
+  f.nodes['price-'+i]={...f.nodes.cell,id:'price-'+i,childIds:['value-'+i]};
+  f.nodes['value-'+i]=paragraph('value-'+i,'100');
+ }
+ return t;
+}

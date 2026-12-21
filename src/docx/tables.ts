@@ -257,18 +257,23 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
 }
 // OOXML newspaper columns flow from one side into the next. A splittable
 // fixed grid preserves independent stacks in Word without changing the source.
-function bodyColumns(intent:ExportIntent, block:ColumnsBlock, available:number, plan:ReadingPlan, navigation?:NavigationContext) {
+function bodyColumns(intent:ExportIntent, block:ColumnsBlock, available:number, plan:ReadingPlan, spaces:TableSpaceReceipt[], navigation?:NavigationContext, bodyHeightPt?:number) {
     const geometry=columnGeometry(block,available);
     if(!geometry)fail('DOCX_GEOMETRY_UNREPRESENTABLE','nodes.'+block.id,'No usable body column width');
-    const parts:{width:number;paragraphs:Paragraph[]}[]=[];
+    const parts:{width:number;paragraphs:(Paragraph|Table)[]}[]=[];
     for(const [i,c] of block.columns.entries()){
-        const width=geometry.widths[i]!,paragraphs:Paragraph[]=[];
+        const width=geometry.widths[i]!,paragraphs:(Paragraph|Table)[]=[];
         if(i && geometry.gap>0)parts.push({width:geometry.gap,paragraphs:[]});
         for(const id of c.childIds){
             const child=intent.document.nodes[id]!;
             if(child.type==='text-block')paragraphs.push(...textParts(intent,id,plan,false,navigation));
             else if(child.type==='image')paragraphs.push(take(buildImageParagraph(intent,id)).paragraph);
             else if(child.type==='line')paragraphs.push(nativeRule(child,width).paragraph);
+            else if(child.type==='table'){
+                const built=take(buildTable(intent,id,navigation,bodyHeightPt));
+                paragraphs.push(built.table,structuralParagraph(0,0,1));
+                spaces.push(built.receipt.spacePolicy);
+            }
             else fail('DOCX_CAPABILITY_UNSUPPORTED','nodes.'+id,'Invalid body column child');
         }
         parts.push({width,paragraphs});
@@ -339,7 +344,7 @@ export function buildBodyFlow(intent: ExportIntent, options: {
                 if (n.type === 'columns') {
                     const page=section.page;
                     const available=paperSizePt(page)[0]-toPoints(page.margin.left)-toPoints(page.margin.right);
-                    children.push(bodyColumns(intent,n,available,plan,options.navigation));
+                    children.push(bodyColumns(intent,n,available,plan,tableSpaces,options.navigation,options.bodyHeightPt));
                 }
                 else if (n.type === 'table') {
                     const built = take(buildTable(intent, id, options.navigation,options.bodyHeightPt));

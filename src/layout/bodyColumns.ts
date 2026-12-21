@@ -1,11 +1,13 @@
-import type {ColumnsBlock,ResolvedDocument} from '../composition/resolvedDocument.js';
+import {tablePages,type CellTablePageSink} from './cellTableFlow.js';
+import {toPt,type ColumnsBlock,type ResolvedDocument,type Table} from '../composition/resolvedDocument.js';
 import {columnGeometry} from '../composition/columnGeometry.js';
 import {measureCellContent,type MeasuredCellItem} from './measureCellContent.js';
 import {LayoutError,type TextRuntime} from './textFlow.js';
 
 interface BodyFlow {
  left:number; width:number; y:number; readonly bottom:number;
- readonly nextCapacity:number; nextPage():void;
+ readonly top:number; readonly nextCapacity:number; nextPage():void;
+ tablePaint(t:Table):Pick<CellTablePageSink,'fill'|'emitItem'|'border'>;
  emit(item:MeasuredCellItem,x:number,y:number,width:number):void;
  signal?:AbortSignal|undefined;
 }
@@ -18,35 +20,52 @@ export async function flowBodyColumns(d:ResolvedDocument,block:ColumnsBlock,runt
  let x=flow.left;
  const stacks=block.columns.map(({childIds},i)=>{
   const width=geometry.widths[i]!;
-  const stack={childIds,x,width,child:0,items:[] as MeasuredCellItem[],index:0};
+  const stack={childIds,x,width,child:0,items:[] as MeasuredCellItem[],index:0,y:flow.y,grid:undefined as AsyncGenerator<void>|undefined};
   x+=width+geometry.gap;
   return stack;
  });
  for(;;){
   let end=flow.y,more=false;
   for(const s of stacks){
-   let at=flow.y;
+   s.y=flow.y;
    for(;;){
     flow.signal?.throwIfAborted();
+    if(s.grid){
+     if(!(await s.grid.next()).done){more=true;break;}
+     s.grid=undefined;
+     continue;
+    }
     if(s.index===s.items.length){
      if(s.child===s.childIds.length)break;
      const id=s.childIds[s.child++]!;
-     // Reuse measurement and alignment without table grid, padding or row sizing.
+     const node=d.nodes[id];
+     if(node?.type==='table'){
+      if(!node.rowIds.length)continue;
+      const width=node.columns.reduce((n,c)=>n+toPt(c.width),0);
+      const offset=Math.max(0,s.width-width)*(node.props.tableOffsetRatio??0);
+      s.grid=tablePages(d,node,runtime,{
+       ...flow.tablePaint(node),left:s.x+offset,availableWidth:s.width,
+       get y(){return s.y;},set y(value){s.y=value;},
+       get top(){return flow.top;},get bottom(){return flow.bottom;},
+       get nextCapacity(){return flow.nextCapacity;},
+      });
+      continue;
+     }
      s.items=await measureCellContent(d,[id],s.width,runtime);
      s.index=0;
      continue;
     }
     const item=s.items[s.index]!;
-    if(at+item.heightPt>flow.bottom+1e-6){
+    if(s.y+item.heightPt>flow.bottom+1e-6){
      if(item.heightPt>flow.nextCapacity+1e-6)throw new LayoutError(item.nodeId,'Column item exceeds page content height');
      more=true;
      break;
     }
-    flow.emit(item,s.x,at,s.width);
-    at+=item.heightPt;
+    flow.emit(item,s.x,s.y,s.width);
+    s.y+=item.heightPt;
     s.index++;
    }
-   end=Math.max(end,at);
+   end=Math.max(end,s.y);
   }
   if(!more){flow.y=end;return;}
   flow.nextPage();

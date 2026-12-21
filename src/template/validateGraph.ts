@@ -138,14 +138,18 @@ export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string)
     if(!object(c)||!keys(c,['weight','childIds'])||!Number.isFinite(c.weight)||c.weight<=0){fail(at);continue;}
     total+=c.weight;
     for(const cid of refs(c.childIds,at+'.childIds')){
-     if(!own(nodes,cid)||!['text-block','image','line'].includes(nodes[cid]?.type))fail(at+'.childIds');
+     // A body lane owns its grid. This does not extend cell or page-band content.
+     const child=own(nodes,cid)?nodes[cid]:undefined;
+     if(child?.type==='table'&&!ctx.bandText){
+      if(child.props?.extendVerticalBordersToBodyEnd||child.rowGroups?.length)fail(at+'.childIds');
+     }else if(!['text-block','image','line'].includes(child?.type))fail(at+'.childIds');
      children.push(cid);
     }
    }
    if(!Number.isFinite(total))fail(p+'.columns');
   }else if(n.type==='table'){
    if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd']:[]),...(ctx.bodyColumns?['tableOffsetRatio']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
-   if(own(n.props,'tableOffsetRatio')&&(!validTableOffset(n.props.tableOffsetRatio)||!input.rootIds.includes(id)||n.props.extendVerticalBordersToBodyEnd))fail(p+'.props.tableOffsetRatio');
+   if(own(n.props,'tableOffsetRatio')&&(!validTableOffset(n.props.tableOffsetRatio)||n.props.extendVerticalBordersToBodyEnd))fail(p+'.props.tableOffsetRatio');
    if(own(n.props,'extendVerticalBordersToBodyEnd')&&typeof n.props.extendVerticalBordersToBodyEnd!=='boolean')fail(p+'.props.extendVerticalBordersToBodyEnd');
    for(const key of tableStrokeErrors(n.props))fail(p+'.props.'+key);
    for(const k of ['headerFillColor','borderColor'])if(own(n.props,k)&&(typeof n.props[k]!=='string'||!/^([0-9a-fA-F]{6})$/.test(n.props[k])))fail(p+'.props.'+k);

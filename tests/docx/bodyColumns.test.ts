@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import JSZip from 'jszip';
 import {createDocxEngine} from '../../src/index.js';
-import {columnTemplate,columnDocument,result} from '../helpers/bodyColumns.js';
+import {laneTable,columnTemplate,columnDocument,result} from '../helpers/bodyColumns.js';
 import {imageProvider} from './imageFixtures.js';
 import {fonts,staged} from './helpers.js';
 
@@ -45,4 +45,16 @@ it('keeps the normal separator for two data tables next to a column layout',asyn
  expect(gaps).toHaveLength(2);
  expect(gaps[0]).toContain('w:line="20" w:lineRule="exact"');
  expect(gaps[1]).toContain('w:line="1" w:lineRule="exact"');
+});
+
+it('puts the editable table inside the second lane with a trailing paragraph',async()=>{
+ const d=columnDocument(laneTable(2)),sink=staged(),engine=result(await createDocxEngine(fonts()));
+ result(await engine.generateDocxTo(d,imageProvider().provider,sink.output,{textLayout:'native'}));
+ const zip=await JSZip.loadAsync(Buffer.concat(sink.chunks)),xml=await zip.file('word/document.xml')!.async('string');
+ expect(xml.match(/<w:tbl>/g)).toHaveLength(2);
+ const start=xml.lastIndexOf('<w:tbl>'),end=xml.indexOf('</w:tbl>');
+ expect(start).toBeGreaterThan(xml.indexOf('Customer'));
+ expect(xml.slice(start,end)).toContain('Total 1');
+ expect(xml.slice(end,xml.lastIndexOf('</w:tc>'))).toContain('<w:p>');
+ expect(xml.indexOf('After columns')).toBeGreaterThan(xml.lastIndexOf('</w:tbl>'));
 });

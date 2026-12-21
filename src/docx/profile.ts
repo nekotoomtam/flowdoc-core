@@ -365,7 +365,7 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                 requireValue(geometry, at + '.columns', 'Invalid column widths');
                 for (const [i,c] of n.columns.entries()) {
                     for (const cid of c.childIds)
-                        visit(cid, band ? ['text-block','image','line','columns','frame'] : ['text-block','image','line'], geometry.widths[i]!);
+                        visit(cid, band ? ['text-block','image','line','columns','frame'] : ['text-block','image','line','table'], geometry.widths[i]!);
                 }
             }
             else

@@ -36,6 +36,12 @@ export interface CellTablePageSink {
 export interface Cell extends GridCell {fillColor?:string|undefined;padding:PaddingPt;contentWidth:number;lines:{line:MeasuredCellItem;offset:number;drawn:boolean}[];label?:{first:MeasuredCellItem[];continuation:()=>Promise<MeasuredCellItem[]>;active:MeasuredCellItem[];shown:boolean;windowFrom:number}}
 const eps=1e-6;
 export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRuntime,s:CellTablePageSink):Promise<void>{
+ for await(const _ of tablePages(d,t,runtime,s))s.nextPage();
+}
+
+// Suspend at a page boundary before painting the next row. A column stack
+// resumes only after its siblings finish painting the same page.
+export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime,s:Omit<CellTablePageSink,'nextPage'>):AsyncGenerator<void>{
  const pass=s.pass?.table===t?s.pass:undefined;
  const grid=pass?.cells?undefined:resolveTableGrid(t,d.nodes);
  const widths=t.columns.map(c=>toPt(c.width));
@@ -225,7 +231,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   throw new FormatStop(actual,cursors.length?cursors:[formatCursor(d,t.id,'node',{nodeType:'table'})],completedNodeIds);
  };
  for(const c of body)if(!s.bounded&&c.padding.top+c.padding.bottom>fullBodyHeight+eps)throw new LayoutError(c.id,'Cell padding exceeds printable page');
- if(!pause&&(!rowIds.length||geometry().ys.at(-1)!<=eps)){if(s.y+headerHeight>s.bottom+eps)s.nextPage();if(headerCount)drawHeader();return;}
+ if(!pause&&(!rowIds.length||geometry().ys.at(-1)!<=eps)){if(s.y+headerHeight>s.bottom+eps)yield;if(headerCount)drawHeader();return;}
  // The cut planner may inspect the row just beyond the available height. A
  // proof row containing later ink also guards the trailing-padding decision.
  // Regular cut replay always paints current ink. A certified Worker
@@ -348,7 +354,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
     consume(g.ys,from,saved.paintTo);
    }else paint(body,g.ys,from,saved.paintTo,s.y,hh>0);
    s.y+=saved.cut-from;from=saved.cut;first=false;
-   cuts.push(saved);planCache!.stats.replayedCuts++;s.nextPage();continue;
+   cuts.push(saved);planCache!.stats.replayedCuts++;yield;continue;
   }
   canReplay=false;
   const shifts:RowShift[]=[];
@@ -464,7 +470,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
   const startsHere=pending.some(l=>l.start<cut+eps);
   if(cut<=from+eps||(!hasLine&&(startsHere||(hh>0&&(later||pending.length>0))))){
    if(s.bounded)stop(rowIds.some((id,i)=>{const r=d.nodes[id];return r?.type==='table-row'&&!r.props.allowBreak&&g.ys[i]!<=from+eps&&g.ys[i+1]!>from+eps;})?'unbreakable-item-does-not-fit':'height-limit');
-   if(s.y>s.top+eps||(s.nextCapacity??0)>s.bottom-s.top+eps){s.nextPage();continue;}throw new LayoutError(t.id,'Merged row made no progress');
+   if(s.y>s.top+eps||(s.nextCapacity??0)>s.bottom-s.top+eps){yield;continue;}throw new LayoutError(t.id,'Merged row made no progress');
   }
   // Keep each cell's next line whole. Carry its remaining offsets into the next
   // fragment; any resulting height deficit still belongs to its ending row.
@@ -512,7 +518,7 @@ export async function cellTableFlow(d:ResolvedDocument,t:Table,runtime:TextRunti
     const lines=cellsByRow.get(row)!.map(c=>c.lines.map(l=>[l.offset,l.drawn] as [number,boolean]));
     s.source.save({row:(s.source.start?.row??0)+row,rowY:g.ys[row]!,from,lines});
    }
-   s.nextPage();
+   yield;
    if(pause){
     // Do not discard a row split across pages. The next page continues
     // with its exact offsets, including any shifts from the last cut.
