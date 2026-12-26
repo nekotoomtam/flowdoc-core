@@ -1,3 +1,4 @@
+import {packageFields,pagePieces,type Piece} from './form-fields.js';
 import {buildTable} from './tables.js';
 import {toTwips} from './units.js';
 import {Header,Footer,ImageRun,Paragraph,TextRun,LineRuleType,type ISectionOptions} from 'docx';
@@ -69,7 +70,7 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  if(!Number.isFinite(end)||top>=end-4||!table.props.borders?.top)return;
  const result=buildTable(intent,table.id,undefined,end-top-3,'nodes',true);
  if(!result.ok)return;
- return {ids,...result.value,margin:{top:Math.round(top*20),bottom:Math.ceil((page.heightPt-end+2)*20),
+ return {grid:table,ids,...result.value,margin:{top:Math.round(top*20),bottom:Math.ceil((page.heightPt-end+2)*20),
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -77,11 +78,15 @@ export function formSections(intent:ExportIntent,form:Measured){
  const sections:ISectionOptions[]=[],receipts:any[]=[],fragments=new Map<string,string>();
  const resources=new Map(form.images.map(i=>[i.id,i]));
  const fonts=new Map(Object.values(intent.styles).map(s=>[s.font.id,s.font]));
+ const bookmarks:string[]=[];
  let serial=0,imageReferences=0;
  for(const page of form.draw.pages){
   const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
   if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
   const native=nativeBody(intent,form.draw,page);
+  const bookmark='FDGrid'+sections.length+'Rows';
+  const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
+  if(native)bookmarks.push(bookmark);
   function part(kind:'header'|'footer'|'body'){
    const owns=(id:string)=>kind==='header'?Object.hasOwn(source!.header!.nodes,id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
@@ -125,9 +130,30 @@ export function formSections(intent:ExportIntent,form:Measured){
     const {xPt:x,yPt:y,widthPt:w}=run.bounds;
     const line=Math.max(run.lineHeightPt,run.fontSizePt*1.8);
     const top=line*.8-run.baselineOffsetPt;
-    const box=style(x,y-top,Math.max(w*1.2,w+8),line+2,100000+(++serial));
+
     const emphasis=(font.weight>=600&&!font.nativeFamily?'<w:b/><w:bCs/>':'')+(font.style==='italic'?'<w:i/><w:iCs/>':'');
-    shapes.push(`<v:shape id="form${serial}" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe" style="${box}" filled="f" stroked="f" o:allowoverlap="t"><v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:f;mso-fit-text-to-shape:f;v-text-anchor:top"><w:txbxContent><w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${Math.round(line*20)}" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/>${emphasis}<w:color w:val="${run.color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${run.underline?'<w:u w:val="single"/>':''}</w:rPr><w:t xml:space="preserve">${esc(run.text)}</w:t></w:r></w:p></w:txbxContent></v:textbox>${wrap}</v:shape>`);
+    const block=source!.header!.nodes[run.nodeId]??source!.footer?.nodes[run.nodeId]??intent.document.nodes[run.nodeId];
+    const dynamic=run.id?.startsWith('system-page-text-')&&block?.type==='text-block'?pagePieces(block,run.text):
+      kind==='body'&&block?.type==='text-block'&&block.children.length===1?totals?.get(run.text):undefined;
+    let width=Math.max(w*1.2,w+8);
+    if(dynamic){
+     // Leave space for longer totals, stopping at the next text on this line.
+     let right=page.widthPt-margin.right/20;
+     for(const other of page.commands){
+      const b=other.bounds;
+      if(b.xPt>x&&b.yPt<y+run.bounds.heightPt&&b.yPt+b.heightPt>y)right=Math.min(right,b.xPt);
+     }
+     width=Math.max(width,Math.min(right-x,dynamic.some(p=>p.code?.startsWith('='))?420:w+24));
+    }
+    const box=style(x,y-top,width,line+2,100000+(++serial));
+    const format=`<w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/>${emphasis}<w:color w:val="${run.color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${run.underline?'<w:u w:val="single"/>':''}</w:rPr>`;
+    const contents=(dynamic??[{text:run.text}]).map(({text,code}:Piece)=>{
+     const literal='<w:r>'+format+'<w:t xml:space="preserve">'+esc(text)+'</w:t></w:r>';
+     if(!code)return literal;
+     const rpr=format.replace('</w:rPr>','<w:lang w:val="en-US"/></w:rPr>');
+     return '<w:r>'+rpr+'<w:fldChar w:fldCharType="begin"/></w:r><w:r>'+rpr+'<w:instrText xml:space="preserve"> '+esc(code)+' </w:instrText></w:r><w:r>'+rpr+'<w:fldChar w:fldCharType="separate"/></w:r>'+literal+'<w:r>'+rpr+'<w:fldChar w:fldCharType="end"/></w:r>';
+    }).join('');
+    shapes.push(`<v:shape id="form${serial}" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe" style="${box}" filled="f" stroked="f" o:allowoverlap="t"><v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:f;mso-fit-text-to-shape:f;v-text-anchor:top"><w:txbxContent><w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${Math.round(line*20)}" w:lineRule="exact"/></w:pPr>${contents}</w:p></w:txbxContent></v:textbox>${wrap}</v:shape>`);
    }
    const key='FDFormPart'+fragments.size;
    fragments.set(key,'<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">'+shapes.join('')+'</w:pict>');
@@ -135,7 +161,7 @@ export function formSections(intent:ExportIntent,form:Measured){
   }
   const size={width:Math.round(page.widthPt*20),height:Math.round(page.heightPt*20)};
   const margin=native?.margin??{top:0,bottom:0,left:0,right:0,header:0,footer:0};
-  sections.push({properties:{page:{size,margin}},headers:{default:new Header({children:[part('header')]})},
+  sections.push({properties:{page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},headers:{default:new Header({children:[part('header')]})},
     footers:{default:new Footer({children:[part('footer')]})},children:[...(native?[native.table]:[]),part('body')]});
   receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
    footer:{quantization:[]},tableSpaces:native?[native.receipt.spacePolicy]:[],sourceMarginTwips:margin,reservedMarginTwips:margin});
@@ -144,7 +170,16 @@ export function formSections(intent:ExportIntent,form:Measured){
  return {built,async apply(zip:any){
   for(const path of Object.keys(zip.files)){
    if(!/^word\/(document|header\d+|footer\d+)\.xml$/.test(path))continue;
-   const xml=await zip.file(path).async('string');
+   let xml:string=await zip.file(path).async('string');
+   if(path==='word/document.xml'){
+    let i=0;
+    xml=xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g,table=>{
+     const name=bookmarks[i++];
+     if(!name)fail('DOCX_SERIALIZATION_FAILED',path,'Unexpected table');
+     return `<w:bookmarkStart w:id="${i}" w:name="${name}"/>${table}<w:bookmarkEnd w:id="${i}"/>`;
+    });
+    if(i!==bookmarks.length)fail('DOCX_SERIALIZATION_FAILED',path,'Missing table');
+   }
    zip.file(path,xml.replace(/<w:t[^>]*>(FDFormPart\d+)<\/w:t>/g,(_:string,key:string)=>{
     const fragment=fragments.get(key);
     if(!fragment)fail('DOCX_SERIALIZATION_FAILED',path,'Unknown page fragment');
