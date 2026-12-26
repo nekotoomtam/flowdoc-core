@@ -193,6 +193,18 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
             current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
     });
+    // Grow only internal divider segments that actually reach the final row.
+    // This leaves merged cells, blank pages, outer frames and content geometry intact.
+    const extendDividers=(t:Table,target:number)=>{
+        if(!t.props.extendVerticalBordersToEnding||!current.borders?.length||target<=y+epsilon)return;
+        const width=t.columns.reduce((sum,c)=>sum+toPt(c.width),0);
+        const x=left+Math.max(0,available-width)*(t.props.tableOffsetRatio??0);
+        for(const edge of current.borders){
+            if(edge.nodeId!==t.id||edge.x1Pt!==edge.x2Pt||edge.x1Pt<=x+epsilon||edge.x1Pt>=x+width-epsilon||
+               Math.abs(edge.y2Pt-y)>epsilon)continue;
+            edge.y2Pt=Math.max(edge.y2Pt,Math.min(target,current.heightPt-edge.widthPt/2));
+        }
+    };
     const table = async (t: Table, endingHeight?:()=>Promise<number>) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
@@ -224,7 +236,8 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     }
                     return true;
                 },
-                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
+                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; },
+                nextPage(){if(endingHeight)extendDividers(t,bottom);nextPage();},
                 ...tablePaint(t,bounded),
             });
             if(bounded)y+=.25;
@@ -434,13 +447,20 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             if(!ending?.rootIds.length)return;
             if(pendingBreak){if(y>top+epsilon)nextPage();pendingBreak=false;}
             let size=await measure({top,bottom});
+            const preceding=previousRoot?d.nodes[previousRoot]:undefined;
             const adjacent=previousRoot&&d.nodes[previousRoot]?.type==='table'&&d.nodes[ending.rootIds[0]!]?.type==='table';
             const gap=adjacent?(runtime.spacingProbe?.tableBoundaryPt?.(previousRoot!,ending.rootIds[0]!)??0):0;
             if(!Number.isFinite(gap)||gap<0||gap>100)throw new LayoutError(ending.rootIds[0]!,'Invalid spacing probe table boundary');
-            if(size.pages===1&&y+gap+size.height<=bottom+epsilon){y=bottom-size.height;previousRoot=undefined;}
+            if(size.pages===1&&y+gap+size.height<=bottom+epsilon){
+                if(preceding?.type==='table')extendDividers(preceding,bottom-size.height);
+                y=bottom-size.height;previousRoot=undefined;
+            }
             else{
                 const next=geometry(sectionPageIndex),nextSize=await measure(next);
-                if(nextSize.pages===1&&nextSize.height<=next.bottom-next.top+epsilon){nextPage();size=nextSize;y=bottom-size.height;previousRoot=undefined;}
+                if(nextSize.pages===1&&nextSize.height<=next.bottom-next.top+epsilon){
+                    if(preceding?.type==='table')extendDividers(preceding,bottom);
+                    nextPage();size=nextSize;y=bottom-size.height;previousRoot=undefined;
+                }
             }
             // Oversized Areas keep ordinary flow. Only their last-page fragment
             // moves down, and all geometries/field slots move together.

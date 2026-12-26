@@ -109,3 +109,25 @@ it.each([2,5])('carries a whole final keepStart group only when the ending fits 
  expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R3','R4']:[]),...Array(lines).fill('SIGN')]);
  expect(pages.flat().filter(v=>v.startsWith('R'))).toEqual(['R1','R2','R3','R4']);
 });
+
+it('extends only internal rules of the adjacent table without moving the closing text',async()=>{
+ const t=endingTemplate(),body=t.sections[0].source.fragment;
+ body.nodes.grid={type:'table',id:'grid',columns:[{width:{value:80,unit:'pt'}},{width:{value:120,unit:'pt'}}],
+  props:{headerRowCount:0,repeatHeaderRows:false},rowIds:['row']};
+ body.nodes.row={type:'table-row',id:'row',props:{allowBreak:false},cellIds:['a','b']};
+ for(const id of ['a','b'])body.nodes[id]={id,type:'table-cell',props:{},childIds:id==='a'?['prefix']:[]};
+ body.rootIds=['grid','parts'];
+ const paint=async()=> (await documentFlow(composeSizing(t,[sizingEntry('SIGN')]),fakeRuntime)).pages[0]!;
+ const regular=await paint();
+ body.nodes.grid.props.extendVerticalBordersToEnding=true;
+ const extended=await paint();
+ expect(extended.commands).toEqual(regular.commands);
+ const vertical=(page:typeof regular)=>page.borders!.filter(b=>b.x1Pt===b.x2Pt).sort((a,b)=>a.x1Pt-b.x1Pt);
+ const edges=vertical(extended),old=vertical(regular);
+ expect(edges).toHaveLength(3);
+ expect(edges[0]).toEqual(old[0]);expect(edges[2]).toEqual(old[2]);
+ expect(edges[1]!.y2Pt).toBeCloseTo(top+80);
+ expect(old[1]!.y2Pt).toBeLessThan(top+80);
+ body.nodes.grid.props.extendVerticalBordersToEnding='yes';
+ expect(validateTemplate(t).ok).toBe(false);
+});
