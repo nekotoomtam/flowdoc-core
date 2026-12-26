@@ -69,19 +69,28 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  }
  for(const r of page.commands)if(closing(r.nodeId))end=Math.min(end,r.bounds.yPt);
  for(const r of [...page.images??[],...page.fills??[]])if(closing(r.nodeId))end=Math.min(end,r.yPt);
- // When only the closing area spilled, keep the complete item table
- // editable. The separate closing page still owns all of its artwork.
- if(pages.length===2){
-  const tail=pages[1]!;
-  if(Number.isFinite(end)||!inlineTankTotal(intent.document,table)||
-     [...tail.commands,...tail.borders??[],...tail.images??[],...tail.fills??[]].some(r=>ids.has(r.nodeId))||
-     !tail.commands.some(r=>closing(r.nodeId)))return;
-  end=page.heightPt-toTwips(s.page.margin.bottom)/20;
+ // A page occupied exclusively by the closing area is not a section
+ // break. Carry its drawings on the paragraph following the native grid.
+ const tail=pages[1];
+ if(tail){
+  if(Number.isFinite(end)||tail.widthPt!==page.widthPt||tail.heightPt!==page.heightPt||
+     !inlineTankTotal(intent.document,table)||s.footer||s.headerMode!=='first'||
+     [...tail.commands,...tail.borders??[],...tail.images??[],...tail.fills??[]].some(r=>!closing(r.nodeId))||
+     !tail.commands.length)return;
+  for(const b of tail.borders??[])end=Math.min(end,b.y1Pt,b.y2Pt);
+  for(const r of tail.commands)end=Math.min(end,r.bounds.yPt);
+  for(const r of [...tail.images??[],...tail.fills??[]])end=Math.min(end,r.yPt);
  }
  if(!Number.isFinite(end)||top>=end-4||!table.props.borders?.top)return;
- const result=buildTable(intent,table.id,undefined,end-top-3,'nodes',true);
+ const flowing=s.headerMode==='first'&&!s.footer&&!!inlineTankTotal(intent.document,table);
+ const bottom=toTwips(s.page.margin.bottom);
+ const reserved=Math.ceil((page.heightPt-end+2)*20);
+ // Reserve the closing height in the flow instead of on every page.
+ // Word moves this single exact-height paragraph intact on row edits.
+ const closingLine=flowing?Math.max(20,reserved-bottom+20):20;
+ const result=buildTable(intent,table.id,undefined,(flowing?page.heightPt-bottom/20:end)-top-3,'nodes',true);
  if(!result.ok)return;
- return {grid:table,ids,...result.value,margin:{top:Math.round(top*20),bottom:Math.ceil((page.heightPt-end+2)*20),
+ return {grid:table,ids,tail,flowing,closingLine,...result.value,margin:{top:Math.round(top*20),bottom:flowing?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -120,14 +129,18 @@ export function formSections(intent:ExportIntent,form:Measured){
  const bookmarks:string[]=[];
  const summaries:ReturnType<typeof inlineTankTotal>[]=[];
  let serial=0,imageReferences=0;
+ const consumed=new Set<DrawDocument['pages'][number]>();
  for(const page of form.draw.pages){
+  if(consumed.has(page))continue;
   const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
   if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
   const native=nativeBody(intent,form.draw,page);
+  if(native?.tail)consumed.add(native.tail);
   const bookmark='FDGrid'+sections.length+'Rows';
   const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
   if(native){bookmarks.push(bookmark);summaries.push(inlineTankTotal(intent.document,native.grid));}
   function part(kind:'header'|'footer'|'body'){
+   const layer=kind==='body'&&native?.tail?native.tail:page;
    const owns=(id:string)=>kind==='header'?Object.hasOwn(source!.header!.nodes,id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
      !native?.ids.has(id)&&!Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
@@ -139,8 +152,8 @@ export function formSections(intent:ExportIntent,form:Measured){
     if(serial>=50000)fail('DOCX_OUTPUT_BUDGET_EXCEEDED','forms','Form drawing budget exceeded');
     shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
    };
-   for(const f of page.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
-   for(const b of page.borders??[])if(owns(b.nodeId)){
+   for(const f of layer.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
+   for(const b of layer.borders??[])if(owns(b.nodeId)){
     const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
     if(b.style==='dashed'&&(x===r||y===t)){
      const len=Math.abs(r-x)+Math.abs(t-y);
@@ -154,7 +167,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     if(b.style&&b.style!=='single'||x!==r&&y!==t)fail('DOCX_CAPABILITY_UNSUPPORTED','forms.borders','Unsupported form stroke');
     rect(Math.min(x,r)-(x===r?w/2:0),Math.min(y,t)-(y===t?w/2:0),Math.abs(r-x)||w,Math.abs(t-y)||w,b.color);
    }
-   for(const im of page.images??[])if(owns(im.nodeId)){
+   for(const im of layer.images??[])if(owns(im.nodeId)){
     const res=resources.get(im.resourceId);
     if(!res)fail('DOCX_RESOURCE_INVALID','images','Missing form image');
     imageReferences++;
@@ -163,7 +176,7 @@ export function formSections(intent:ExportIntent,form:Measured){
      floating:{horizontalPosition:{relative:'page',offset:Math.round(im.xPt*12700)},
       verticalPosition:{relative:'page',offset:Math.round(im.yPt*12700)},allowOverlap:true,layoutInCell:false}}));
    }
-   for(const run of page.commands)if(owns(run.nodeId)&&run.text.trim()){
+   for(const run of layer.commands)if(owns(run.nodeId)&&run.text.trim()){
     const font=fonts.get(run.fontId);
     if(!font)fail('DOCX_RESOURCE_INVALID','fonts','Missing form font');
     const family=esc(font.nativeFamily??font.family),size=Math.round(run.fontSizePt*2);
@@ -179,7 +192,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     if(dynamic){
      // Leave space for longer totals, stopping at the next text on this line.
      let right=page.widthPt-margin.right/20;
-     for(const other of page.commands){
+     for(const other of layer.commands){
       const b=other.bounds;
       if(b.xPt>x&&b.yPt<y+run.bounds.heightPt&&b.yPt+b.heightPt>y)right=Math.min(right,b.xPt);
      }
@@ -192,11 +205,12 @@ export function formSections(intent:ExportIntent,form:Measured){
    }
    const key='FDFormPart'+fragments.size;
    fragments.set(key,'<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">'+shapes.join('')+'</w:pict>');
-   return new Paragraph({children:[new TextRun(key),...pictures],spacing:{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}});
+   return new Paragraph({children:[new TextRun(key),...pictures],spacing:{before:0,after:0,line:kind==='body'&&native?native.closingLine:20,lineRule:LineRuleType.EXACT}});
   }
   const size={width:Math.round(page.widthPt*20),height:Math.round(page.heightPt*20)};
   const margin=native?.margin??{top:0,bottom:0,left:0,right:0,header:0,footer:0};
-  sections.push({properties:{page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},headers:{default:new Header({children:[part('header')]})},
+  const header=new Header({children:[part('header')]});
+  sections.push({properties:{...(native?.flowing?{titlePage:true}:{}),page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},headers:native?.flowing?{first:header,default:new Header({children:[new Paragraph('')]})}:{default:header},
     footers:{default:new Footer({children:[part('footer')]})},children:[...(native?[native.table]:[]),part('body')]});
   receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
    footer:{quantization:[]},tableSpaces:native?[native.receipt.spacePolicy]:[],sourceMarginTwips:margin,reservedMarginTwips:margin});

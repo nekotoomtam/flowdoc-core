@@ -1,5 +1,6 @@
-import {expect,it} from 'vitest';
-import {Document,Packer} from 'docx';
+import * as tables from '../../src/docx/tables.js';
+import {expect,it,vi} from 'vitest';
+import {Document,Packer,Paragraph,Table,TableRow,TableCell,TextRun} from 'docx';
 import JSZip from 'jszip';
 import {formSections,isMeasuredForm} from '../../src/docx/measured-forms.js';
 
@@ -38,4 +39,50 @@ it('separates editable header and body text at the measured page coordinates',as
   expect(body).toContain('Body');
   expect(body).not.toContain('&lt;B&gt;');
   expect(head+body).not.toContain('FDFormPart');
+});
+
+it('anchors the closing-only page after the item table but preserves a real continuation',async()=>{
+ const d=fixture(),s=d.sections[0];
+ s.headerMode='first';s.endingArea.rootStartIndex=1;
+ const pt=(value:number)=>({unit:'pt',value});
+ s.page={margin:{left:pt(24),right:pt(24),bottom:pt(180)}};
+ const summary='( TOTAL : THREE TANKS, CYLINDRICAL ONLY )';
+ const rows=[['(','3','ISO TANK )'],[summary]];
+ d.nodes.body={type:'table',id:'body',rowIds:['r0','r1'],columns:[{}, {}, {}],
+  props:{borders:{top:{}},headerRowCount:0}};
+ d.nodes.ending={type:'text-block',children:[{type:'text',text:'Signature'}]};
+ d.sourceMap={r0:{itemIndex:0}};
+ const grid=new Table({rows:rows.map((values,i)=>{
+  const cellIds=values.map((text,j)=>{
+   const key='c'+i+j;
+   d.nodes[key]={type:'table-cell',childIds:[key+'t']};
+   d.nodes[key+'t']={type:'text-block',children:[{type:'text',text}]};
+   return key;
+  });
+  d.nodes['r'+i]={type:'table-row',cellIds};
+  return new TableRow({children:values.map(text=>new TableCell({children:[
+   new Paragraph({children:[new TextRun({text,size:20})]})
+  ]}))});
+ })});
+ const spy=vi.spyOn(tables,'buildTable').mockReturnValue({ok:true,value:{table:grid,receipt:{spacePolicy:{}}}} as any);
+ try{
+  const intent={document:d,styles:{s:{font:{id:'font',family:'Sarabun',weight:400}}}} as any;
+  const run={nodeId:'ending',fontId:'font',text:'Signature',fontSizePt:10,baselineOffsetPt:9,
+   lineHeightPt:13,color:'000000',bounds:{xPt:40,yPt:495,widthPt:40,heightPt:13}};
+  const sheet={sectionId:'s',widthPt:612,heightPt:792};
+  const pages=[{...sheet,commands:[],borders:[{nodeId:'body',x1Pt:24,x2Pt:588,y1Pt:347,y2Pt:347,widthPt:1,color:'000000'}]},
+   {...sheet,commands:[run]}];
+  const render=()=>formSections(intent,{images:[],draw:{pages}} as any);
+  const form=render();
+  expect(form.built.sections).toHaveLength(1);
+  const zip=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:form.built.sections})));
+  await form.apply(zip);
+  const xml=await zip.file('word/document.xml')!.async('string');
+  expect(xml.match(/Signature/g)).toHaveLength(1);
+  expect(xml.indexOf('Signature')).toBeGreaterThan(xml.indexOf('</w:tbl>'));
+  expect(xml).toContain('w:line="2400"');
+  expect(xml).toContain('<w:titlePg/>');
+  pages[1]!.commands.push({...run,nodeId:'c00t'});
+  expect(render().built.sections).toHaveLength(2);
+ }finally{spy.mockRestore();}
 });
