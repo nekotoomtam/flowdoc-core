@@ -383,6 +383,24 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
   // A protected logical row may move, but a spanning cell is not an indivisible group.
   for(let i=independent?Math.max(0,pastRow(g.ys,cut)-1):0;i<through;i++){const r=d.nodes[rowIds[i]!];if(r?.type==='table-row'&&!r.props.allowBreak&&cut>g.ys[i]!+eps&&cut<g.ys[i+1]!-eps)cut=g.ys[i]!;}
 
+  // Keep the final protected member with its subtotal when a fresh page
+  // can fit both. A continued label may be taller than the original one.
+  if(!s.bounded)for(const {group,member,start} of starts){
+   if(!group.summaryRowId||!group.groupLabel)continue;
+   const summary=rowPositions.get(group.summaryRowId)!;
+   if(Math.abs(g.ys[summary]!-cut)>eps)continue;
+   const last=summary-1,carry=member===last?start:last;
+   const row=d.nodes[rowIds[last]!],total=d.nodes[group.summaryRowId];
+   if(g.ys[carry]!<=from+eps||row?.type!=='table-row'||row.props.allowBreak||
+      total?.type!=='table-row'||total.props.allowBreak)continue;
+   const label=labelsById.get(group.groupLabel.cellId)!;
+   const lines=member===last?label.label!.first:await label.label!.continuation();
+   const height=label.padding.top+label.padding.bottom+lines.reduce((h,l)=>h+l.heightPt,0);
+   const needed=g.ys[last]!-g.ys[carry]!+Math.max(height,g.heights[last]!)+g.heights[summary]!;
+   const available=(s.nextCapacity??(s.bottom-s.top))-(t.props.repeatHeaderRows?headerHeight:0);
+   if(needed<=available+eps)cut=g.ys[carry]!;
+   break;
+  }
   // Group boundaries are indexed once; use existing measured items, never re-wrap.
   for(const entry of starts){
    const start=g.ys[entry.start]!;

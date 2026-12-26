@@ -17,7 +17,7 @@ export type SourceEntry=SourceOrigin&{sourceId:string;groupId?:string;groupIndex
 export interface PageBreak {id:string;type:'page-break'}
 export interface LineBlock {id:string;type:'line';props:{lineStyle?:import('./strokeStyle.js').StrokeKind;align?:'left'|'center'|'right';width?:Length;thickness?:Length;color?:string;spaceBefore?:Length;spaceAfter?:Length}}
 export interface ResolvedGroupLabel {cellId:string;sourceCellId:string;memberCount:number}
-export interface ResolvedRowGroup {groupId:string;groupIndex:number;rowIds:string[];prefixRowIds:string[];firstMemberRowId:string;empty:boolean;keepStart:boolean;groupLabel?:ResolvedGroupLabel}
+export interface ResolvedRowGroup {groupId:string;groupIndex:number;rowIds:string[];prefixRowIds:string[];firstMemberRowId:string;empty:boolean;keepStart:boolean;summaryRowId?:string;groupLabel?:ResolvedGroupLabel}
 /** Horizontal position within the unused body width. Zero is the legacy left edge. */
 export function validTableOffset(value:unknown):value is number {
   return typeof value==='number' && Number.isFinite(value) && value>=0 && value<=1;

@@ -301,11 +301,12 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(Array.isArray(n.rowGroups), at + '.rowGroups', 'Invalid row groups');
                     const groups = new Set<string>();
                     for (const g of n.rowGroups) {
-                        keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', 'groupLabel'], at + '.rowGroups');
+                        keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', 'groupLabel', 'summaryRowId'], at + '.rowGroups');
                         requireValue(name(g.groupId) && Number.isSafeInteger(g.groupIndex) && g.groupIndex >= 0 && !groups.has(g.groupId + ':' + g.groupIndex), at + '.rowGroups', 'Invalid/duplicate group');
                         groups.add(g.groupId + ':' + g.groupIndex);
                         idList(g.rowIds, at + '.rowGroups.rowIds');
                         idList(g.prefixRowIds, at + '.rowGroups.prefixRowIds');
+                        if(g.summaryRowId!==undefined)requireValue(name(g.summaryRowId)&&n.rowIds[n.rowIds.indexOf(g.rowIds.at(-1))+1]===g.summaryRowId,at+'.rowGroups.summaryRowId','Invalid group summary');
                         requireValue(g.rowIds.every((x: string) => n.rowIds.includes(x)) && g.prefixRowIds.every((x: string) => g.rowIds.includes(x)) && g.rowIds.includes(g.firstMemberRowId) && typeof g.empty === 'boolean' && typeof g.keepStart === 'boolean', at + '.rowGroups', 'Invalid group membership');
                         if (g.groupLabel !== undefined) {
                             const label = g.groupLabel, lp = at + '.rowGroups.groupLabel';

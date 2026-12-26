@@ -66,7 +66,9 @@ export function* expandRowsSteps(format:Format,global:any,local:any,contentIndex
       if(declaration.summary&&sums){
        const values=Object.fromEntries(sums.map(({key,sum})=>[key,sum.value()]));
        if(!Object.values(values).every(validNumber))throw new ExpansionLimitError('Group sum exceeds numeric range');
-       rowIds.push(yield*clone(declaration.summary.rowTemplateId,groupIndex,new SummaryItem(values)));
+       const summaryRowId=yield*clone(declaration.summary.rowTemplateId,groupIndex,new SummaryItem(values));
+       groups.at(-1)!.summaryRowId=summaryRowId;
+       rowIds.push(summaryRowId);
       }
      });ri+=declaration.rowTemplateIds.length-1;
     }else if(!repeat)rowIds.push(yield*clone(rid));
