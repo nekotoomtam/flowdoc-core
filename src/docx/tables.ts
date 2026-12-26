@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,closingInset=0): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -257,6 +257,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                     children.push(cellOffsets&&!continuation?structuralParagraph(space.paragraphAfterTwips,space.paragraphBeforeTwips):structuralParagraph());
                     structuralEmptyParagraphs++;
                 }
+                if(closingInset&&row===n.rowIds.length-1)children.push(structuralParagraph(0,0,closingInset));
                 const fill = c.props.fillColor ?? (pos.row < n.props.headerRowCount ? n.props.headerFillColor : undefined);
                 if(firstCellRun&&row===0&&col===0){
                     const first=children[0];

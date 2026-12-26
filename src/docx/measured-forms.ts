@@ -110,14 +110,24 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  // Word moves this single exact-height paragraph intact on row edits.
  const closingLine=moving?Math.max(20,reserved-bottom+20):20;
  // A native row stops at its content. Use the full-height strokes already
- // measured by Core as a repeating page layer, independent of row count.
+ // measured by Core, anchored to the repeating column headings.
  const dividers=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all'?
   (page.borders??[]).filter(b=>b.nodeId===table.id&&b.x1Pt===b.x2Pt&&Math.abs(b.y1Pt-top)<.01&&
     Math.abs(b.y2Pt-(page.heightPt-bottom/20))<.1):[];
- if(dividers.length&&dividers.length!==table.columns.length-1)return;
- const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,!!tail&&!!s.footer,dividers.length>0);
+ dividers.sort((a,b)=>a.x1Pt-b.x1Pt);
+ if(dividers.length){
+  const heading=nodes[table.rowIds[0]!];
+  if(dividers.length!==table.columns.length-1||heading?.type!=='table-row'||
+     heading.cellIds.length!==table.columns.length||!table.props.repeatHeaderRows)return;
+ }
+ // Inserted rows inherit keepNext from their neighbour. A long chain
+ // sends the closing paragraph to an empty page. Instead reserve its
+ // height inside the last unsplittable row and keep only the anchor outside.
+ const closingInset=dividers.length?closingLine-20:0;
+ const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
+  !!tail&&!!s.footer&&!closingInset,dividers.length>0,closingInset);
  if(!result.ok)return;
- return {grid:table,dividers,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
+ return {grid:table,dividers,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine:closingLine-closingInset,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -149,11 +159,40 @@ function putTableTotal(xml:string,summary:ReturnType<typeof inlineTankTotal>){
  return result;
 }
 
+// Word repeats the first row on every sheet. Keep each rule behind
+// the text in the cell on its right, so moving the boundary also moves
+// the rule. The cell origin includes its left inset and top stroke.
+function anchorRules(xml:string,native:NonNullable<ReturnType<typeof nativeBody>>,index:number){
+ if(!native.dividers.length)return xml;
+ const top=native.grid.props.borders?.top?.width;
+ const dy=top?toTwips(top)/20:0;
+ let attached=0;
+ const result=xml.replace(/<w:tr>[\s\S]*?<\/w:tr>/,row=>{
+  let col=0;
+  return row.replace(/<w:tc>[\s\S]*?<\/w:tc>/g,cell=>{
+   const edge=native.dividers[col++-1];
+   if(!edge)return cell;
+   const margin=cell.match(/<w:tcMar>([\s\S]*?)<\/w:tcMar>/)?.[1];
+   const inset=Number(margin?.match(/<w:left [^>]*w:w="(\d+)"/)?.[1]??0)/20;
+   const style='position:absolute;margin-left:'+pt(-inset-edge.widthPt/2)+';margin-top:'+pt(-dy)+
+    ';width:'+pt(edge.widthPt)+';height:'+pt(edge.y2Pt-edge.y1Pt)+
+    ';z-index:-1;mso-position-horizontal:absolute;mso-position-horizontal-relative:text;mso-position-vertical:absolute;mso-position-vertical-relative:page';
+   const rule='<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">'+
+    '<v:rect o:allowincell="t" id="grid'+index+'col'+col+'" style="'+style+'" filled="t" fillcolor="#'+edge.color+'" stroked="f">'+
+    '<w10:wrap type="none" anchorx="text" anchory="page"/></v:rect></w:pict></w:r>';
+   return cell.replace(/<w:p>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?/,start=>{attached++;return start+rule;});
+  });
+ });
+ if(attached!==native.dividers.length)fail('DOCX_SERIALIZATION_FAILED','forms','Missing column anchor');
+ return result;
+}
+
 export function formSections(intent:ExportIntent,form:Measured){
  const sections:ISectionOptions[]=[],receipts:any[]=[],fragments=new Map<string,string>();
  const resources=new Map(form.images.map(i=>[i.id,i]));
  const fonts=new Map(Object.values(intent.styles).map(s=>[s.font.id,s.font]));
  const bookmarks:string[]=[];
+ const grids:NonNullable<ReturnType<typeof nativeBody>>[]=[];
  const tableScales:Map<string,number>[]=[];
  const summaries:ReturnType<typeof inlineTankTotal>[]=[];
  let serial=0,imageReferences=0;
@@ -167,6 +206,7 @@ export function formSections(intent:ExportIntent,form:Measured){
   const bookmark='FDGrid'+sections.length+'Rows';
   const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
   if(native){
+   grids.push(native);
    bookmarks.push(bookmark);
    summaries.push(inlineTankTotal(intent.document,native.grid));
    // Compensate for Word rounding up to half points, within this native
@@ -198,7 +238,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
    };
    for(const f of layer.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
-   for(const b of layer.borders??[])if(owns(b.nodeId)||kind==='header'&&native?.dividers.includes(b)){
+   for(const b of layer.borders??[])if(owns(b.nodeId)){
     const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
     if(b.style==='dashed'&&(x===r||y===t)){
      const len=Math.abs(r-x)+Math.abs(t-y);
@@ -281,6 +321,7 @@ export function formSections(intent:ExportIntent,form:Measured){
       return scale?run.replace('<w:sz ','<w:w w:val="'+scale+'"/><w:sz '):run;
      });
      table=putTableTotal(table,summaries[i]);
+     if(grids[i])table=anchorRules(table,grids[i]!,i);
      const name=bookmarks[i++];
      if(!name)fail('DOCX_SERIALIZATION_FAILED',path,'Unexpected table');
      return `<w:bookmarkStart w:id="${i}" w:name="${name}"/>${table}<w:bookmarkEnd w:id="${i}"/>`;
