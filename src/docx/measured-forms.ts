@@ -46,7 +46,7 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  const s=intent.document.sections?.find(x=>x.sectionId===page.sectionId);
  if(!s||s.endingArea?.rootStartIndex!==1)return;
  const pages=draw.pages.filter(x=>x.sectionId===s.sectionId);
- if(pages[0]!==page||pages.length>2)return;
+ if(pages[0]!==page)return;
  const nodes=intent.document.nodes,table=nodes[s.rootIds[0]!];
  if(table?.type!=='table'||table.columns.length>63||!table.rowIds.length)return;
  const ids=new Set([table.id]);
@@ -62,35 +62,56 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
   }
  }
  const closing=(id:string)=>!ids.has(id)&&Object.hasOwn(nodes,id);
- let top=Infinity,end=Infinity;
- for(const b of page.borders??[]){
-  if(ids.has(b.nodeId))top=Math.min(top,b.y1Pt,b.y2Pt);
-  if(closing(b.nodeId))end=Math.min(end,b.y1Pt,b.y2Pt);
- }
- for(const r of page.commands)if(closing(r.nodeId))end=Math.min(end,r.bounds.yPt);
- for(const r of [...page.images??[],...page.fills??[]])if(closing(r.nodeId))end=Math.min(end,r.yPt);
- // A page occupied exclusively by the closing area is not a section
- // break. Carry its drawings on the paragraph following the native grid.
- const tail=pages[1];
+ const tail=pages.length>1?pages.at(-1):undefined;
+ const firstOnly=s.headerMode==='first';
+ const items=(p:typeof page)=>[...p.commands,...p.borders??[],...p.images??[],...p.fills??[]];
+ const gridTop=(p:typeof page)=>p.borders?.reduce((y,b)=>ids.has(b.nodeId)?Math.min(y,b.y1Pt,b.y2Pt):y,Infinity)??Infinity;
+ const top=gridTop(page);
+ let inset=top;
  if(tail){
-  if(Number.isFinite(end)||tail.widthPt!==page.widthPt||tail.heightPt!==page.heightPt||
-     !inlineTankTotal(intent.document,table)||s.footer||s.headerMode!=='first'||
-     [...tail.commands,...tail.borders??[],...tail.images??[],...tail.fills??[]].some(r=>!closing(r.nodeId))||
-     !tail.commands.length)return;
-  for(const b of tail.borders??[])end=Math.min(end,b.y1Pt,b.y2Pt);
-  for(const r of tail.commands)end=Math.min(end,r.bounds.yPt);
-  for(const r of [...tail.images??[],...tail.fills??[]])end=Math.min(end,r.yPt);
+  // Collapse only a continuous text grid with a single, final closing area.
+  // Anything else must retain the measured page boundaries.
+  const continuation=pages.slice(1).some(p=>items(p).some(r=>ids.has(r.nodeId)));
+  if(!continuation){
+   if(pages.length!==2||!inlineTankTotal(intent.document,table)||s.footer||!firstOnly||
+      !tail.commands.length||items(tail).some(r=>!closing(r.nodeId)))return;
+  }else{
+   if(!table.props.repeatHeaderRows||!table.props.headerRowCount||!s.footer||
+      (firstOnly?s.footerMode!=='continuation':s.headerMode!=='all'||s.footerMode!=='all'))return;
+   if(firstOnly)inset=gridTop(pages[1]!);
+   if(!Number.isFinite(inset)||inset>top)return;
+  }
+  for(const p of pages){
+   if(p.widthPt!==page.widthPt||p.heightPt!==page.heightPt)return;
+   if(p!==tail&&items(p).some(r=>closing(r.nodeId)))return;
+   if(continuation&&p!==tail&&!Number.isFinite(gridTop(p)))return;
+  }
  }
+ const last=tail??page;
+ let end=Infinity;
+ for(const b of last.borders??[])if(closing(b.nodeId))end=Math.min(end,b.y1Pt,b.y2Pt);
+ for(const r of last.commands)if(closing(r.nodeId))end=Math.min(end,r.bounds.yPt);
+ for(const r of [...last.images??[],...last.fills??[]])if(closing(r.nodeId))end=Math.min(end,r.yPt);
  if(!Number.isFinite(end)||top>=end-4||!table.props.borders?.top)return;
  const flowing=s.headerMode==='first'&&!s.footer&&!!inlineTankTotal(intent.document,table);
- const bottom=toTwips(s.page.margin.bottom);
+ let bottom=toTwips(s.page.margin.bottom);
+ // The actual footer repeats, but the summary only occupies the final page.
+ if(tail&&s.footer){
+  const footer=(id:string)=>Object.hasOwn(s.footer!.nodes,id);
+  let y=page.heightPt;
+  for(const b of last.borders??[])if(footer(b.nodeId))y=Math.min(y,b.y1Pt,b.y2Pt);
+  for(const r of last.commands)if(footer(r.nodeId))y=Math.min(y,r.bounds.yPt);
+  for(const r of [...last.images??[],...last.fills??[]])if(footer(r.nodeId))y=Math.min(y,r.yPt);
+  bottom=Math.max(bottom,Math.ceil((page.heightPt-y)*20));
+ }
+ const moving=flowing||!!tail;
  const reserved=Math.ceil((page.heightPt-end+2)*20);
  // Reserve the closing height in the flow instead of on every page.
  // Word moves this single exact-height paragraph intact on row edits.
- const closingLine=flowing?Math.max(20,reserved-bottom+20):20;
- const result=buildTable(intent,table.id,undefined,(flowing?page.heightPt-bottom/20:end)-top-3,'nodes',true);
+ const closingLine=moving?Math.max(20,reserved-bottom+20):20;
+ const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,!!tail&&!!s.footer);
  if(!result.ok)return;
- return {grid:table,ids,tail,flowing,closingLine,...result.value,margin:{top:Math.round(top*20),bottom:flowing?bottom:reserved,
+ return {grid:table,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -135,13 +156,14 @@ export function formSections(intent:ExportIntent,form:Measured){
   const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
   if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
   const native=nativeBody(intent,form.draw,page);
-  if(native?.tail)consumed.add(native.tail);
+  if(native)for(const next of native.continuations)consumed.add(next);
   const bookmark='FDGrid'+sections.length+'Rows';
   const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
   if(native){bookmarks.push(bookmark);summaries.push(inlineTankTotal(intent.document,native.grid));}
   function part(kind:'header'|'footer'|'body'){
-   const layer=kind==='body'&&native?.tail?native.tail:page;
-   const owns=(id:string)=>kind==='header'?Object.hasOwn(source!.header!.nodes,id):
+   const layer=native?.tail&&(kind==='body'||kind==='footer'&&source!.footerMode==='continuation')?native.tail:page;
+   const owns=(id:string)=>native&&source!.bodySideBorders&&id===page.sectionId?kind==='header':
+     kind==='header'?Object.hasOwn(source!.header!.nodes,id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
      !native?.ids.has(id)&&!Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
    const shapes:string[]=[],pictures:ImageRun[]=[];
@@ -210,8 +232,14 @@ export function formSections(intent:ExportIntent,form:Measured){
   const size={width:Math.round(page.widthPt*20),height:Math.round(page.heightPt*20)};
   const margin=native?.margin??{top:0,bottom:0,left:0,right:0,header:0,footer:0};
   const header=new Header({children:[part('header')]});
-  sections.push({properties:{...(native?.flowing?{titlePage:true}:{}),page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},headers:native?.flowing?{first:header,default:new Header({children:[new Paragraph('')]})}:{default:header},
-    footers:{default:new Footer({children:[part('footer')]})},children:[...(native?[native.table]:[]),part('body')]});
+  const first=!!(native?.flowing||native?.spacer);
+  const blank=()=>new Paragraph('');
+  const footer=new Footer({children:[part('footer')]});
+  const lead=native?.spacer?[new Paragraph({spacing:{before:0,after:0,line:native.spacer,lineRule:LineRuleType.EXACT}})]:[];
+  sections.push({properties:{...(first?{titlePage:true}:{}),page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},
+    headers:first?{first:header,default:new Header({children:[blank()]})}:{default:header},
+    footers:first?{first:new Footer({children:[blank()]}),default:footer}:{default:footer},
+    children:[...lead,...(native?[native.table]:[]),part('body')]});
   receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
    footer:{quantization:[]},tableSpaces:native?[native.receipt.spacePolicy]:[],sourceMarginTwips:margin,reservedMarginTwips:margin});
  }

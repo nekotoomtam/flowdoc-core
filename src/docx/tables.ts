@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -155,6 +155,8 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
             }
         }
         const plan=inBand?undefined:take(deriveReadingPlan(intent));
+        const keptRowIds=[...new Set<string>(plan?.keptRows[nodeId]??[])];
+        if(keepLastWithClosing&&!keptRowIds.includes(n.rowIds.at(-1)))keptRowIds.push(n.rowIds.at(-1));
         const hasVerticalMerge=mapped.cells.some(cell=>(nodes[cell.nodeId].props.rowSpan??1)>1);
         const isEndingArea=intent.document.sections?.some(s=>s.endingArea?.rootIds.includes(nodeId));
         for(const rid of n.rowIds){
@@ -222,7 +224,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                         if(nodes[child].type==='text-block'&&inBand)
                             children.push(take(buildTextParagraph(intent,child,{scope,spaceBeforeTwips:offsets.before,spaceAfterTwips:offsets.after,...(navigation?{navigation}:{})})).paragraph);
                         else if (nodes[child].type === 'text-block'&&plan)
-                            children.push(...textParts(intent, child, plan, plan.keptRows[nodeId]?.includes(rid), navigation, row < n.props.headerRowCount || !nodes[rid].props.allowBreak || (n.rowGroups ?? []).some((g: any) => g.keepStart && g.prefixRowIds.length > 0 && g.rowIds.includes(rid)) || (c.props.rowSpan ?? 1) > 1 || (c.props.colSpan ?? 1) > 1 || plan.edges.some(e => e.from === nodeId || e.to === nodeId),offsets,cellOffsets));
+                            children.push(...textParts(intent, child, plan, keptRowIds.includes(rid), navigation, row < n.props.headerRowCount || !nodes[rid].props.allowBreak || (n.rowGroups ?? []).some((g: any) => g.keepStart && g.prefixRowIds.length > 0 && g.rowIds.includes(rid)) || (c.props.rowSpan ?? 1) > 1 || (c.props.colSpan ?? 1) > 1 || plan.edges.some(e => e.from === nodeId || e.to === nodeId),offsets,cellOffsets));
                         else if(nodes[child].type==='line'){
                             const width=(grid.slice(col,col+pos.span).reduce((sum,n)=>sum+n,0)-space.nativeLeftTwips-space.nativeRightTwips)/20;
                             children.push(nativeRule(nodes[child],width).paragraph);
@@ -258,14 +260,14 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                 cells.push(new TableCell({ children, borders: cellBorders, width: { type: WidthType.DXA, size: grid.slice(col, col + pos.span).reduce((a, b) => a + b, 0) }, ...(pos.span > 1 ? { columnSpan: pos.span } : {}), ...(pos.rowSpan > 1 ? { verticalMerge: continuation ? VerticalMergeType.CONTINUE : VerticalMergeType.RESTART } : {}), margins: { top: space.nativeTopTwips+(framed?space.paragraphBeforeTwips:0), right: space.nativeRightTwips, bottom: space.nativeBottomTwips+(framed?space.paragraphAfterTwips:0), left: space.nativeLeftTwips }, ...(fill ? { shading: { fill } } : {}) }));
                 col += pos.span;
             }
-            rows.push(new TableRow({ children: cells, tableHeader: n.props.repeatHeaderRows && row < n.props.headerRowCount, cantSplit: inBand||!nodes[rid].props.allowBreak, keepNext: plan?.keptRows[nodeId]?.includes(rid) ?? false }));
+            rows.push(new TableRow({ children: cells, tableHeader: n.props.repeatHeaderRows && row < n.props.headerRowCount, cantSplit: inBand||!nodes[rid].props.allowBreak, keepNext: keptRowIds.includes(rid) }));
         }
         const position=n.props.tableOffsetRatio;
         const table = new Table({ rows, columnWidths: [...grid], width: { type: WidthType.DXA, size: grid.reduce((a, b) => a + b, 0) },
             layout: TableLayoutType.FIXED,
             ...(position===.5?{alignment:'center' as const}:position===1?{alignment:'right' as const}:{}),
             indent: { type: WidthType.DXA, size: mapped.indentTwips??0 }, borders: { top: sides.top, right: sides.right, bottom: sides.bottom, left: sides.left, insideHorizontal: sides.insideHorizontal, insideVertical: sides.insideVertical } });
-        return { table, receipt: { spacePolicy, nodeId, logicalCellIds, continuationCells, structuralEmptyParagraphs, keptRowIds: plan?.keptRows[nodeId] ?? [], groupEdges: plan?.edges.length??0, wordLayoutVerified: false } };
+        return { table, receipt: { spacePolicy, nodeId, logicalCellIds, continuationCells, structuralEmptyParagraphs, keptRowIds, groupEdges: plan?.edges.length??0, wordLayoutVerified: false } };
     });
 }
 // OOXML newspaper columns flow from one side into the next. A splittable

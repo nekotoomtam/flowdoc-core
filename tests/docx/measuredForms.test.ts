@@ -84,5 +84,27 @@ it('anchors the closing-only page after the item table but preserves a real cont
   expect(xml).toContain('<w:titlePg/>');
   pages[1]!.commands.push({...run,nodeId:'c00t'});
   expect(render().built.sections).toHaveLength(2);
+
+  // A repeating grid with a first-page header and a continuation
+  // footer must stay editable even when the last page has rows.
+  s.footer={nodes:{foot:{type:'text-block'}}};
+  s.footerMode='continuation';
+  d.nodes.body.props.repeatHeaderRows=true;
+  d.nodes.body.props.headerRowCount=1;
+  const edge={...pages[0]!.borders![0]!,y1Pt:12,y2Pt:12};
+  pages.splice(1,0,{...sheet,commands:[{...run,nodeId:'c00t'}],borders:[edge]});
+  pages[2]!.commands.push({...run,nodeId:'foot',text:'Continuation'});
+  const multi=render();
+  expect(multi.built.sections).toHaveLength(1);
+  const packed=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:multi.built.sections})));
+  await multi.apply(packed);
+  const body=await packed.file('word/document.xml')!.async('string');
+  expect(body.match(/<w:tbl>/g)).toHaveLength(1);
+  expect(body.match(/Signature/g)).toHaveLength(1);
+  expect(body).toContain('<w:titlePg/>');
+  expect(body).not.toContain('Continuation');
+  expect((await Promise.all(packed.file(/^word\/footer\d+\.xml$/).map(f=>f.async('string')))).join('')).toContain('Continuation');
+  pages[1]!.commands.push(run);
+  expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}
 });
