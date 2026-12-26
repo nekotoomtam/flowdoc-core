@@ -130,3 +130,32 @@ it('anchors the closing-only page after the item table but preserves a real cont
   expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}
 });
+
+it('exports one live amount field when the closing text wraps across lines',async()=>{
+ const d=fixture(),s=d.sections[0],pt=(value:number)=>({unit:'pt',value});
+ s.endingArea.rootStartIndex=1;
+ s.page={margin:{left:pt(24),right:pt(24),bottom:pt(80)}};
+ d.nodes.body={type:'table',id:'body',rowIds:['item'],columns:[{}],props:{borders:{top:{}},headerRowCount:0}};
+ d.nodes.item={type:'table-row',cellIds:['cell']};
+ d.nodes.cell={type:'table-cell',childIds:['amount','unit']};
+ d.sourceMap={item:{itemIndex:0}};
+ const lines=['SAY : FOUR THOUSAND SIX HUNDRED ','THIRTY-ONE CARTON ONLY.'];
+ for(const [id,text] of Object.entries({amount:'4,631',unit:'Carton',ending:lines.join('')}))
+  d.nodes[id]={type:'text-block',props:{},children:[{type:'text',text}]};
+ const intent={document:d,styles:{s:{font:{id:'font',family:'Sarabun',weight:400}}}} as any;
+ const page={sectionId:'s',widthPt:612,heightPt:792,
+  borders:[{nodeId:'body',x1Pt:24,x2Pt:588,y1Pt:347,y2Pt:347,widthPt:1,color:'000000'}],
+  commands:lines.map((text,i)=>({nodeId:'ending',fontId:'font',text,fontSizePt:10,baselineOffsetPt:9,
+   lineHeightPt:13,color:'000000',bounds:{xPt:40,yPt:495+13*i,widthPt:190,heightPt:13}}))};
+ const table=new Table({rows:[new TableRow({children:[new TableCell({children:[new Paragraph('4,631')]})]})]});
+ const spy=vi.spyOn(tables,'buildTable').mockReturnValue({ok:true,value:{table,receipt:{spacePolicy:{}}}} as any);
+ try{
+  const form=formSections(intent,{images:[],draw:{pages:[page]}} as any);
+  const zip=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:form.built.sections})));
+  await form.apply(zip);
+  const xml=await zip.file('word/document.xml')!.async('string');
+  expect(xml.match(/SUM\(FDGrid0Rows A:A\)/g)).toHaveLength(1);
+  expect(xml.match(/CARTON ONLY/g)).toHaveLength(1);
+  expect(xml).toContain('FOUR THOUSAND SIX HUNDRED THIRTY-ONE');
+ }finally{spy.mockRestore();}
+});

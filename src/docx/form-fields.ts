@@ -50,7 +50,8 @@ export function packageFields(d:ResolvedDocument,table:Table,bookmark:string){
   const sum='SUM('+bookmark+' '+column+':'+column+')';
   const words={text:englishInteger(String(total)),code:'='+sum+' \\* CardText \\* Upper'};
   const add=(label:string,pieces:Piece[])=>candidates.set(label,candidates.has(label)?null:pieces);
-  add(ordinary.text(),[{text:'SAY : '},words,{text:' '+unit+' ONLY.'}]);
+  const label=ordinary.text(),suffix=' '+unit+' ONLY.';
+  add(label,[{text:'SAY : '},{...words,text:label.slice('SAY : '.length,-suffix.length)},{text:suffix}]);
   if(rectangular)add(tank.text(),[{text:'SAY '},{text:String(total),code:'='+sum+' \\# "0"'},{text:' : '},words,
    {text:' TANK'},{text:total===1?'':'S',code:'=ABS('+sum+'-1) \\# "\'S\';\'S\';\'\'"'},{text:', RECTANGULAR ONLY.'}]);
  }

@@ -261,6 +261,9 @@ export function formSections(intent:ExportIntent,form:Measured){
      floating:{horizontalPosition:{relative:'page',offset:Math.round(im.xPt*12700)},
       verticalPosition:{relative:'page',offset:Math.round(im.yPt*12700)},allowOverlap:true,layoutInCell:false}}));
    }
+   // A Word formula must own the entire computed block, even when
+   // Core split the number and the unit into separate visual lines.
+   const emittedTotals=new Set<string>();
    for(const run of layer.commands)if(owns(run.nodeId)&&run.text.trim()){
     const font=fonts.get(run.fontId);
     if(!font)fail('DOCX_RESOURCE_INVALID','fonts','Missing form font');
@@ -271,8 +274,15 @@ export function formSections(intent:ExportIntent,form:Measured){
 
     const emphasis=(font.weight>=600&&!font.nativeFamily?'<w:b/><w:bCs/>':'')+(font.style==='italic'?'<w:i/><w:iCs/>':'');
     const block=source!.header!.nodes[run.nodeId]??source!.footer?.nodes[run.nodeId]??intent.document.nodes[run.nodeId];
+    const value=kind==='body'&&block?.type==='text-block'&&block.children.length===1&&block.children[0]?.type==='text'
+      ?block.children[0].text:undefined;
+    const total=value?totals?.get(value):undefined;
+    if(total){
+     if(emittedTotals.has(run.nodeId))continue;
+     emittedTotals.add(run.nodeId);
+    }
     const dynamic=run.id?.startsWith('system-page-text-')&&block?.type==='text-block'?pagePieces(block,run.text):
-      kind==='body'&&block?.type==='text-block'&&block.children.length===1?totals?.get(run.text):undefined;
+      total;
     let width=Math.max(w*1.2,w+8);
     if(dynamic){
      // Leave space for longer totals, stopping at the next text on this line.
@@ -283,10 +293,28 @@ export function formSections(intent:ExportIntent,form:Measured){
      }
      width=Math.max(width,Math.min(right-x,dynamic.some(p=>p.code?.startsWith('='))?420:w+24));
     }
-    const box=style(x,y-top,width,line+2,100000+(++serial));
+    let boxX=x,height=line+2,align='';
+    if(total&&native){
+     const same=layer.commands.filter(c=>c.nodeId===run.nodeId);
+     const widest=same.reduce((a,b)=>a.bounds.widthPt>=b.bounds.widthPt?a:b).bounds;
+     const centre=widest.xPt+widest.widthPt/2;
+     const left=native.dividers.filter(b=>b.x1Pt<centre).at(-1);
+     const right=native.dividers.find(b=>b.x1Pt>centre);
+     if(left&&right&&block?.type==='text-block'&&block.props.textAlign==='center'){
+      // Reserve the measured column for reflow when Word refreshes the field.
+      const inset=Math.min(5,Math.max(0,widest.xPt-left.x1Pt));
+      boxX=left.x1Pt+inset;
+      width=right.x1Pt-left.x1Pt-2*inset;
+      align='<w:jc w:val="center"/>';
+     }
+     const limit=Math.min(page.heightPt,...(layer.borders??[]).filter(b=>b.y1Pt>y&&b.y1Pt===b.y2Pt&&
+      b.x1Pt<boxX+width&&b.x2Pt>boxX).map(b=>b.y1Pt));
+     height=Math.max(height,Math.min(limit-y+top,line*Math.max(3,same.length)+2));
+    }
+    const box=style(boxX,y-top,width,height,100000+(++serial));
     const format=`<w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/>${emphasis}<w:color w:val="${run.color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${run.underline?'<w:u w:val="single"/>':''}</w:rPr>`;
     const contents=wordRuns(dynamic??[{text:run.text}],format);
-    shapes.push(`<v:shape id="form${serial}" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe" style="${box}" filled="f" stroked="f" o:allowoverlap="t"><v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:f;mso-fit-text-to-shape:f;v-text-anchor:top"><w:txbxContent><w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${Math.round(line*20)}" w:lineRule="exact"/></w:pPr>${contents}</w:p></w:txbxContent></v:textbox>${wrap}</v:shape>`);
+    shapes.push(`<v:shape id="form${serial}" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe" style="${box}" filled="f" stroked="f" o:allowoverlap="t"><v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:f;mso-fit-text-to-shape:f;v-text-anchor:top"><w:txbxContent><w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${Math.round(line*20)}" w:lineRule="exact"/>${align}</w:pPr>${contents}</w:p></w:txbxContent></v:textbox>${wrap}</v:shape>`);
    }
    const key='FDFormPart'+fragments.size;
    fragments.set(key,'<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">'+shapes.join('')+'</w:pict>');
