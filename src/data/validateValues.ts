@@ -36,7 +36,8 @@ export function validateValues(schema:ObjectSchema,input:unknown,path:string,iss
    const p=path+'.'+key, source=areaIndex&&formulaSource(field.formula,schema,areaIndex);
    if(mode==='request'&&own(data,key)){issues.push(issue('INVALID_DATA',p,'Formula variable is read-only'));continue;}
    const area:unknown=source&&out[source.area.key];
-   if(!source||!object(area)||area.kind!=='area'||!Array.isArray(area.entries)){issues.push(issue('INVALID_DATA',p));continue;}
+   const entries=source?.formatKey===undefined?area:object(area)&&area.kind==='area'?area.entries:undefined;
+   if(!source||!Array.isArray(entries)){issues.push(issue('INVALID_DATA',p));continue;}
    const sum=new NumericSum();
    const lookup=source.lookup&&new ExactLookup();
    if(source.lookup&&lookup){
@@ -51,9 +52,9 @@ export function validateValues(schema:ObjectSchema,input:unknown,path:string,iss
      if(message)issues.push(issue('INVALID_DATA',path+'.'+tableKey+'['+i+'].'+nameKey,message));
     }
    }
-   for(const entry of area.entries){
-    if(entry?.format!==source.formatKey)continue;
-    const rows=entry.data?.[source.arrayField];
+   for(const entry of entries){
+    if(source.formatKey!==undefined&&entry?.format!==source.formatKey)continue;
+    const rows=(source.formatKey===undefined?entry:entry?.data)?.[source.arrayField];
     if(!Array.isArray(rows))continue; // Source validation reports malformed prepared rows.
     for(const [i,row] of rows.entries()){
      const raw=row?.[source.valueField],value=lookup?lookup.get(raw):raw;

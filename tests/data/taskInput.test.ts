@@ -116,3 +116,28 @@ it('looks up exact names per Section before summing in preview and task input',a
  s.inputSchema.fields.total.formula.lookup.valueField='name';
  expect(validateTemplate(t).ok).toBe(false);
 });
+
+it('sums nested member rows from the same section for object and task inputs',async()=>{
+ const t=areaCover(),part=t.sections.find((s:any)=>s.sectionKey==='document');
+ const fields=part.inputSchema.fields;
+ fields.groups={type:'array',items:{type:'object',fields:{
+  rows:{type:'array',items:{type:'object',fields:{count:{type:'number',required:true}}}}
+ }}};
+ fields.total={type:'number',formula:{operation:'sum',source:{groupField:'groups',arrayField:'rows',valueField:'count'}}};
+ const q={data:{},sections:[[[1,2],[7]],[[]],[]].map((list,i)=>({sectionKey:'document',instanceKey:'s'+i,
+  data:{parts:[],groups:list.map(nums=>({rows:nums.map(count=>({count}))}))}}))};
+ const template=valid(t),prepared=prepareGeneration(template,{docKey:t.docKey,...q});
+ if(!prepared.ok)throw Error(JSON.stringify(prepared.issues));
+ expect(prepared.value.sections.map(s=>s.data.total)).toEqual([10,0,0]);
+ const {r,raw}=await run(t,q);
+ expect(r.ok).toBe(true);
+ const canonical=JSON.parse(raw);
+ expect(canonical.sections.map((s:any)=>s.data.total)).toEqual([10,0,0]);
+ canonical.sections[0].data.total=22;
+ expect((await api.composeTaskDocument(template,value(canonical))).ok).toBe(false);
+ const override:any=structuredClone(q);override.sections[0].data.total=22;
+ expect((await run(t,override)).r.ok).toBe(false);
+ expect(prepareGeneration(template,{docKey:t.docKey,...override}).ok).toBe(false);
+ fields.total.formula.source.valueField='missing';
+ expect(validateTemplate(t).ok).toBe(false);
+});

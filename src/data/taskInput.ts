@@ -120,10 +120,10 @@ async function walkTaskInput(template:ValidatedTemplate,input:TaskValue,options:
    if(await entry.kind()!=='object')return fail('TYPE_MISMATCH',entryPath);
    const lease=await retainTaskRecord(entry);
    try{
-    if(await scalar(await get(lease.value,'format'),entryPath+'/format')!==formatKey)continue;
-    const data=await get(lease.value,'data');
+    if(formatKey!==undefined&&await scalar(await get(lease.value,'format'),entryPath+'/format')!==formatKey)continue;
+    const data=formatKey===undefined?lease.value:await get(lease.value,'data');
     if(!data||await data.kind()!=='object')return fail('TYPE_MISMATCH',entryPath+'/data');
-    const rowsPath=entryPath+'/data/'+esc(arrayField);
+    const rowsPath=entryPath+(formatKey===undefined?'/':'/data/')+esc(arrayField);
     const raw=await get(data,arrayField);
     if(!raw&&array.required)return fail('MISSING_REQUIRED',rowsPath);
     const rows=raw??memory(array.default??[]);

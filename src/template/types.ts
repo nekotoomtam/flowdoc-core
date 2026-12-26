@@ -3,7 +3,7 @@ import type {ResolvedDocument,TextBlock,TextInline,InlineStyleOverride,Table,Tab
 export type ComputedText = {inputs:{quantity:string;unit:string}} & (
  {calculation:'packageQuantityInWords'} | {calculation:'packageTotalInWords';arrayField:string;format?:'rectangularTank'}
 );
-export interface NumberFormula {operation:'sum';source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}
+export interface NumberFormula {operation:'sum';source:({areaId:string;formatKey:string}|{groupField:string})&{arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}
 export interface NumberField {type:'number';required?:boolean;default?:number;formula?:NumberFormula;label?:string;description?:string}
 export type NumberDisplay='digits'|'words-th'|'words-en';
 export interface StringField {type:'string';required?:boolean;default?:string;allowEmpty?:boolean;computed?:ComputedText;label?:string;description?:string}

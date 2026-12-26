@@ -52,3 +52,4 @@ export type {TaskValue,TaskImageContext,TaskImageResource,TaskInputOptions,TaskI
 /** Allows importers to select formulas understood by this package revision. */
 export const supportedComputedTextFormats = Object.freeze(['rectangularTank'] as const);
 export const supportedComputedText = Object.freeze(['packageQuantityInWords','packageTotalInWords'] as const);
+export const supportsGroupSums = true;
