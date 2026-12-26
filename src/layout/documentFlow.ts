@@ -101,7 +101,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             throw new LayoutError((h ? activeBands.header : activeBands.footer)?.rootIds[0] ?? activeNode, 'Page bands exceed 40 percent of inner page height', sectionId, (h ? 'header' : 'footer') + '.sizing');
         return { top: nt, bottom: nb, h, f, hy, fy };
     };
+    // Reserve the same footer geometry throughout. Paint deferred images only
+    // once the last page in this section is known, including streamed layout.
+    const finalImages:DrawImage[]=[];
     const nextPage = () => {
+        finalImages.length=0;
         bounds?.signal?.throwIfAborted();
         if(bounds&&pages.length>=bounds.maxPages)throw new LayoutError(activeNode,'Page limit exceeded',sectionId);
         if(fixed)throw new FormatStop('height-limit',[pending(activeNode,'node',{nodeType:d.nodes[activeNode]?.type??'table'})]);
@@ -150,8 +154,11 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 for (const t of m.pageTexts)
                     pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt });
             if (m.images.length) {
-                for (const image of m.images)
-                    addImage({ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt });
+                for (const image of m.images) {
+                    const placed={ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt };
+                    if(kind==='footer'&&activeBands.footer?.finalImageIds?.includes(image.nodeId))finalImages.push(placed);
+                    else addImage(placed);
+                }
             }
         }
     };
@@ -501,6 +508,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }
             position+=f.rootIds.length;
         }
+        for(const image of finalImages)addImage(image);
         bounds?.onSectionEnd?.({y,top,bottom});
     }
     if(!pages.length)throw new LayoutError(d.rootIds[0]??'document','No layout content in document');

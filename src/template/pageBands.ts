@@ -14,7 +14,7 @@ export function continuationBand<T extends {rootIds:string[];firstPageOnly?:stri
 }
 export function validatePageBand(b:any,styles:any,path:string,resolved=false,scopeSchemas?:Record<string,import('./types.js').ObjectSchema>,sourceSectionId=path,pageFields=false,assembly=false):Issue[]{
  const issues:Issue[]=[],fail=(p:string)=>issues.push(issue('INVALID_TEMPLATE',p));
- const allowed=resolved?['rootIds','nodes','sourceMap','baseTextStyleId','sizing','gap','placement','firstPageOnly']:['inputSchema','fragment','baseTextStyleId','sizing','gap','placement','firstPageOnly'];
+ const allowed=resolved?['rootIds','nodes','sourceMap','baseTextStyleId','sizing','gap','placement','firstPageOnly','finalImageIds']:['inputSchema','fragment','baseTextStyleId','sizing','gap','placement','firstPageOnly','finalImageIds'];
  if(!object(b)||!keys(b,allowed)||!object(styles)||!own(styles,b.baseTextStyleId)){fail(path);return issues;}
  const minimum=styles[b.baseTextStyleId]?.lineHeightPt;
  if(typeof minimum!=='number'||!Number.isFinite(minimum)||minimum<=0){fail(path+'.baseTextStyleId');return issues;}
@@ -25,6 +25,9 @@ export function validatePageBand(b:any,styles:any,path:string,resolved=false,sco
  if(!resolved){validateSchemas(b.inputSchema,path+'.inputSchema',issues,false,true,true);if(object(b.inputSchema?.fields))for(const [key,f] of Object.entries(b.inputSchema.fields))if(!object(f)||!['string','number','date','image','link'].includes(f.type))fail(path+'.inputSchema.fields.'+key);}
  const f=resolved?{rootIds:b.rootIds,nodes:b.nodes}:b.fragment;
  if(!object(f)||!keys(f,['rootIds','nodes'])||!Array.isArray(f.rootIds)||!object(f.nodes)){fail(path+'.fragment');return issues;}
+ if(own(b,'finalImageIds')&&(!path.endsWith('.footer')||!Array.isArray(b.finalImageIds)||
+    new Set(b.finalImageIds).size!==b.finalImageIds.length||b.finalImageIds.some((id:unknown)=>
+      typeof id!=='string'||!own(f.nodes,id)||f.nodes[id]?.type!=='image')))fail(path+'.finalImageIds');
  if(own(b,'firstPageOnly')&&(!Array.isArray(b.firstPageOnly)||new Set(b.firstPageOnly).size!==b.firstPageOnly.length||b.firstPageOnly.some((id:unknown)=>typeof id!=='string'||!f.rootIds.includes(id))))fail(path+'.firstPageOnly');
  const referenced=new Set<string>(),cellChildren=new Set<string>(),frameChildren=new Set<string>();
  for(const n of Object.values(f.nodes)){

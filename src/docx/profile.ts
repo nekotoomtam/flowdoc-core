@@ -380,7 +380,8 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
         for (const id of roots)
             requireValue(own(map, id), path + '.sourceMap.' + id, 'Root provenance missing');
     }
-    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement', 'firstPageOnly'], path);
+    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement', 'firstPageOnly', 'finalImageIds'], path);
+        if (b.finalImageIds !== undefined) requireValue(path.endsWith('.footer') && Array.isArray(b.finalImageIds) && new Set(b.finalImageIds).size === b.finalImageIds.length && b.finalImageIds.every((id:unknown) => typeof id==='string' && b.nodes?.[id]?.type==='image'),path+'.finalImageIds','Expected unique footer image IDs');
         if (b.firstPageOnly !== undefined) requireValue(Array.isArray(b.firstPageOnly) && new Set(b.firstPageOnly).size === b.firstPageOnly.length && b.firstPageOnly.every((id:unknown) => typeof id === 'string' && Array.isArray(b.rootIds) && b.rootIds.includes(id)), path + '.firstPageOnly', 'Expected unique band root IDs'); requireValue(own(styles, b.baseTextStyleId), path + '.baseTextStyleId', 'Missing band style'); let width = paperSizePt(pg)[0] - toPoints(pg.margin.left) - toPoints(pg.margin.right); if (b.placement) {
         keys(b.placement, ['mode', 'left', 'right', 'offset'], path + '.placement');
         requireValue(b.placement.mode === 'page', path + '.placement', 'Invalid placement mode');

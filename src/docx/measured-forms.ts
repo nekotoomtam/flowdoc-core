@@ -20,7 +20,7 @@ export function isMeasuredForm(d:ResolvedDocument){
  return !!d.sections?.length&&d.sections.every(s=>{
   const b=s.header;
   return b?.sizing?.mode==='content'&&b.sizing.minHeight&&b.rootIds.length&&
-    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&s.endingArea?.rootIds.length&&
+    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&(s.endingArea?.rootIds.length||s.footer?.finalImageIds?.length)&&
     s.rootIds.every(id=>d.nodes[id]?.type==='table');
  })&&Object.values(d.nodes).every(n=>n.type!=='text-block'||!n.props.toc&&!n.props.anchorId&&
    n.children.every(c=>c.type==='text'||c.type==='line-break'||c.type==='system-page-field'));
@@ -162,7 +162,10 @@ export function formSections(intent:ExportIntent,form:Measured){
   if(native){bookmarks.push(bookmark);summaries.push(inlineTankTotal(intent.document,native.grid));}
   function part(kind:'header'|'footer'|'body'){
    const layer=native?.tail&&(kind==='body'||kind==='footer'&&source!.footerMode==='continuation')?native.tail:page;
-   const owns=(id:string)=>native&&source!.bodySideBorders&&id===page.sectionId?kind==='header':
+   // Native Word repeats the footer. Anchor signed images to the final
+   // paragraph at their measured page coordinates instead.
+   const owns=(id:string)=>native&&source!.footer?.finalImageIds?.includes(id)?kind==='body':
+     native&&source!.bodySideBorders&&id===page.sectionId?kind==='header':
      kind==='header'?Object.hasOwn(source!.header!.nodes,id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
      !native?.ids.has(id)&&!Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
