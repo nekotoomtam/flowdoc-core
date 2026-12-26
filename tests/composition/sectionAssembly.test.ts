@@ -176,3 +176,31 @@ it('counts rectangular tanks by quantity, rejects other units and verifies the s
  computed.format='other';
  expect(validateTemplate(t).ok).toBe(false);
 });
+
+it('counts cylindrical tanks by quantity, rejects other units and verifies the streamed total',async()=>{
+ const t=assemblyTemplate();t.sections=t.sections.slice(0,1);
+ const section=t.sections[0];
+ const computed={calculation:'packageTotalInWords',format:'cylindricalTank',arrayField:'cargo',inputs:{quantity:'qty',unit:'unit'}};
+ Object.assign(section.inputSchema.fields,{
+  summary:{type:'string',computed},
+  cargo:{type:'array',items:{type:'object',fields:{qty:{type:'string'},unit:{type:'string'}}}}
+ });
+ section.source.fragment.nodes.text.children=[{id:'say',type:'field-ref',scope:'section',key:'summary'}];
+ const q:any=assemblyRequest(t);
+ const cargo=[{qty:'1',unit:'ISO TANK'}];
+ q.sections=[{sectionKey:'A',instanceKey:'delivery',data:{name:'test',cargo}}];
+ const v=take(validateTemplate(t));
+ const direct=()=>take(prepareGeneration(v,q)).sections[0].data.summary;
+ expect(direct()).toBe('( TOTAL : ONE TANK, CYLINDRICAL ONLY )');
+ cargo.push({qty:'20',unit:'iso tank'});
+ expect(direct()).toBe('( TOTAL : TWENTY-ONE TANKS, CYLINDRICAL ONLY )');
+ let text='';
+ const task=()=>normalizeTaskInput(v,value({data:q.data,sections:q.sections}),{write:async c=>{text+=c},images:{collect:async()=>{},seal:async()=>{},resolve:async()=>{throw Error('no image')}}});
+ take(await task());
+ expect(JSON.parse(text).sections[0].data.summary).toBe(direct());
+ cargo[0].unit='KG';
+ expect(prepareGeneration(v,q).ok).toBe(false);
+ expect((await task()).ok).toBe(false);
+ computed.format='other';
+ expect(validateTemplate(t).ok).toBe(false);
+});

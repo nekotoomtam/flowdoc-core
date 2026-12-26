@@ -56,3 +56,39 @@ export function packageFields(d:ResolvedDocument,table:Table,bookmark:string){
  }
  return candidates;
 }
+
+// Word addresses cells by their ordinal within a row, even with gridSpan.
+// Accept a sum only when all other rows leave that ordinal nonnumeric.
+export function inlineTankTotal(d:ResolvedDocument,table:Table){
+ const total=new PackageTotal('cylindricalTank');
+ let ordinal=-1,count=0;
+ const rows=table.rowIds.map(id=>{
+  const row=d.nodes[id];
+  if(row?.type!=='table-row')return [];
+  return row.cellIds.map(key=>{
+   const cell=d.nodes[key];
+   if(cell?.type!=='table-cell')return '';
+   return cell.childIds.map(child=>{
+    const b=d.nodes[child];
+    return b?.type==='text-block'?b.children.map(v=>v.type==='text'?v.text:'').join('').trim():'';
+   }).join('\n');
+  });
+ });
+ const repeat=(i:number)=>d.sourceMap[table.rowIds[i]!]?.itemIndex!==undefined;
+ for(const [i,row] of rows.entries()){
+  if(!repeat(i))continue;
+  const j=row.findIndex((value,k)=>value==='('&&/^ISO TANK \)(?:\n|$)/i.test(row[k+2]??''))+1;
+  if(j<1||j>=26||ordinal!==-1&&ordinal!==j||!total.add(row[j],'ISO TANK'))return;
+  ordinal=j;count+=Number(row[j]!.replaceAll(',',''));
+ }
+ if(ordinal<0||count>999999||rows.some((row,i)=>!repeat(i)&&/\d/.test(row[ordinal]??'')))return;
+ const text=total.text(),r=rows.findIndex(row=>row.includes(text));
+ if(r<0||rows[r]![ordinal]===text)return;
+ const column=String.fromCharCode(65+ordinal),sum='SUM('+column+':'+column+')';
+ const words=text.slice(10,text.indexOf(' TANK'));
+ return {text,row:r,cell:rows[r]!.indexOf(text),pieces:[
+  {text:'( TOTAL : '},{text:words,code:'='+sum+' \\* CardText \\* Upper'},
+  {text:' TANK'},{text:count===1?'':'S',code:'=ABS('+sum+'-1) \\# "\'S\';\'S\';\'\'"'},
+  {text:', CYLINDRICAL ONLY )'}
+ ]};
+}

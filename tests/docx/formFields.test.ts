@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {pagePieces,packageFields} from '../../src/docx/form-fields.js';
+import {pagePieces,packageFields,inlineTankTotal} from '../../src/docx/form-fields.js';
 
 it('keeps literal text around current and section page fields',()=>{
  const node:any={children:[{type:'text',text:'Page '},{type:'system-page-field',field:'current'},
@@ -29,4 +29,26 @@ it('scopes quantity formulas to one table and preserves cached words',()=>{
 it('does not reinterpret product codes or mixed units as a quantity',()=>{
  expect(totals([['UN 1993'],['( 1 ISO TANK )']]).size).toBe(0);
  expect(totals([['2','Box'],['3','Carton']]).size).toBe(0);
+});
+
+it('addresses the physical Word quantity column without summing identifiers or weight',()=>{
+ const grid:any={rowIds:[]},d:any={nodes:{},sourceMap:{}};
+ function row(id:string,values:string[],itemIndex?:number){
+  grid.rowIds.push(id);d.sourceMap[id]={itemIndex};
+  d.nodes[id]={type:'table-row',cellIds:values.map((text,j)=>{
+   const key=id+j;
+   d.nodes[key]={type:'table-cell',childIds:[key+'text']};
+   d.nodes[key+'text']={type:'text-block',children:[{type:'text',text}]};
+   return key;
+  })};
+ }
+ row('head',['Name','Packages','KGM']);
+ row('a',['PO 100','(','3','ISO TANK )\nUN 1993','21,940'],0);
+ row('b',['PO 123','(','2','ISO TANK )\nSUNMIDE 305-70X','900'],1);
+ row('summary',['','( TOTAL : FIVE TANKS, CYLINDRICAL ONLY )','']);
+ const total=inlineTankTotal(d,grid);
+ expect(total?.pieces[1]?.code).toContain('SUM(C:C)');
+ expect(total?.pieces.map(p=>p.text).join('')).toBe(total?.text);
+ row('other',['','','UN 9876']);
+ expect(inlineTankTotal(d,grid)).toBeUndefined();
 });
