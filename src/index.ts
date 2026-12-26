@@ -53,3 +53,4 @@ export type {TaskValue,TaskImageContext,TaskImageResource,TaskInputOptions,TaskI
 export const supportedComputedTextFormats = Object.freeze(['rectangularTank'] as const);
 export const supportedComputedText = Object.freeze(['packageQuantityInWords','packageTotalInWords'] as const);
 export const supportsGroupSums = true;
+export const supportsRowGroupSummary = true;
