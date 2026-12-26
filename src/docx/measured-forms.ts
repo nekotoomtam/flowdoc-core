@@ -1,0 +1,119 @@
+import {Header,Footer,ImageRun,Paragraph,TextRun,LineRuleType,type ISectionOptions} from 'docx';
+import {documentFlow} from '../layout/documentFlow.js';
+import {fillPageFields} from '../layout/fillPageFields.js';
+import {createTextRuntime} from '../runtime/textRuntime.js';
+import {cacheTextRuntime} from '../runtime/cacheTextRuntime.js';
+import {fail,type ExportIntent,type ResolvedDocument,type ResourceImage} from './types.js';
+import type {DrawDocument} from '../pdf/drawContract.js';
+import type {buildSections} from './sections.js';
+
+type Measured={draw:DrawDocument;images:ResourceImage[]};
+const forms=new WeakMap<ExportIntent,Measured>();
+
+// Dense, positioned forms can exceed Word's native column limit and have
+// sub-point rows. Measure them before Word font/column rounding, preserving
+// the same band limits, first/continuation rules and final area as PDF.
+export function isMeasuredForm(d:ResolvedDocument){
+ return !!d.sections?.length&&d.sections.every(s=>{
+  const b=s.header;
+  return b?.sizing?.mode==='content'&&b.sizing.minHeight&&b.rootIds.length&&
+    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&s.endingArea?.rootIds.length&&
+    s.rootIds.every(id=>d.nodes[id]?.type==='table');
+ })&&Object.values(d.nodes).every(n=>n.type!=='text-block'||!n.props.toc&&!n.props.anchorId&&
+   n.children.every(c=>c.type==='text'||c.type==='line-break'||c.type==='system-page-field'));
+}
+export async function measureForm(intent:ExportIntent,source:ResolvedDocument,images:ResourceImage[],
+ resources:Parameters<typeof createTextRuntime>[0],signal?:AbortSignal){
+ const session=createTextRuntime(resources,signal),runtime=cacheTextRuntime(session);
+ try{
+  const meta=Object.fromEntries(images.map(i=>[i.id,{width:i.width!,height:i.height!}]));
+  const draw=await documentFlow(source,runtime,meta,{maxPages:2000,maxImagePlacements:10000,signal});
+  await fillPageFields(draw,runtime);
+  if(draw.pages.some(p=>p.commands.some(c=>c.links?.length)))fail('DOCX_CAPABILITY_UNSUPPORTED','forms.links','Linked forms require native flow');
+  forms.set(intent,{draw,images});
+ }finally{runtime.dispose();await session.close();}
+}
+export function measuredForm(intent:ExportIntent){return forms.get(intent);}
+const esc=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const pt=(v:number)=>Number(v.toFixed(3))+'pt';
+
+export function formSections(intent:ExportIntent,form:Measured){
+ const sections:ISectionOptions[]=[],receipts:any[]=[],fragments=new Map<string,string>();
+ const resources=new Map(form.images.map(i=>[i.id,i]));
+ const fonts=new Map(Object.values(intent.styles).map(s=>[s.font.id,s.font]));
+ let serial=0,imageReferences=0;
+ for(const page of form.draw.pages){
+  const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
+  if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
+  function part(kind:'header'|'footer'|'body'){
+   const owns=(id:string)=>kind==='header'?Object.hasOwn(source!.header!.nodes,id):
+     kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
+     !Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
+   const shapes:string[]=[],pictures:ImageRun[]=[];
+   const style=(x:number,y:number,w:number,h:number,z:number)=>
+    `position:absolute;margin-left:${pt(x)};margin-top:${pt(y)};width:${pt(w)};height:${pt(h)};z-index:${z};mso-position-horizontal:absolute;mso-position-horizontal-relative:page;mso-position-vertical:absolute;mso-position-vertical-relative:page`;
+   const wrap='<w10:wrap type="none" anchorx="page" anchory="page"/>';
+   const rect=(x:number,y:number,w:number,h:number,color:string)=>{
+    if(serial>=50000)fail('DOCX_OUTPUT_BUDGET_EXCEEDED','forms','Form drawing budget exceeded');
+    shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
+   };
+   for(const f of page.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
+   for(const b of page.borders??[])if(owns(b.nodeId)){
+    const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
+    if(b.style==='dashed'&&(x===r||y===t)){
+     const len=Math.abs(r-x)+Math.abs(t-y);
+     for(let offset=0;offset<len;offset+=5*w){
+      const size=Math.min(3*w,len-offset);
+      if(size<.01)break;
+      rect(x===r?x-w/2:Math.min(x,r)+offset,y===t?y-w/2:Math.min(y,t)+offset,x===r?w:size,y===t?w:size,b.color);
+     }
+     continue;
+    }
+    if(b.style&&b.style!=='single'||x!==r&&y!==t)fail('DOCX_CAPABILITY_UNSUPPORTED','forms.borders','Unsupported form stroke');
+    rect(Math.min(x,r)-(x===r?w/2:0),Math.min(y,t)-(y===t?w/2:0),Math.abs(r-x)||w,Math.abs(t-y)||w,b.color);
+   }
+   for(const im of page.images??[])if(owns(im.nodeId)){
+    const res=resources.get(im.resourceId);
+    if(!res)fail('DOCX_RESOURCE_INVALID','images','Missing form image');
+    imageReferences++;
+    pictures.push(new ImageRun({type:res.kind==='jpeg'?'jpg':'png',data:res.bytes,
+     transformation:{width:im.widthPt*4/3,height:im.heightPt*4/3},
+     floating:{horizontalPosition:{relative:'page',offset:Math.round(im.xPt*12700)},
+      verticalPosition:{relative:'page',offset:Math.round(im.yPt*12700)},allowOverlap:true,layoutInCell:false}}));
+   }
+   for(const run of page.commands)if(owns(run.nodeId)&&run.text.trim()){
+    const font=fonts.get(run.fontId);
+    if(!font)fail('DOCX_RESOURCE_INVALID','fonts','Missing form font');
+    const family=esc(font.nativeFamily??font.family),size=Math.round(run.fontSizePt*2);
+    const {xPt:x,yPt:y,widthPt:w}=run.bounds;
+    const line=Math.max(run.lineHeightPt,run.fontSizePt*1.8);
+    const top=line*.8-run.baselineOffsetPt;
+    const box=style(x,y-top,Math.max(w*1.2,w+8),line+2,100000+(++serial));
+    const emphasis=(font.weight>=600&&!font.nativeFamily?'<w:b/><w:bCs/>':'')+(font.style==='italic'?'<w:i/><w:iCs/>':'');
+    shapes.push(`<v:shape id="form${serial}" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe" style="${box}" filled="f" stroked="f" o:allowoverlap="t"><v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:f;mso-fit-text-to-shape:f;v-text-anchor:top"><w:txbxContent><w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="${Math.round(line*20)}" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:cs="${family}"/>${emphasis}<w:color w:val="${run.color}"/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/>${run.underline?'<w:u w:val="single"/>':''}</w:rPr><w:t xml:space="preserve">${esc(run.text)}</w:t></w:r></w:p></w:txbxContent></v:textbox>${wrap}</v:shape>`);
+   }
+   const key='FDFormPart'+fragments.size;
+   fragments.set(key,'<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">'+shapes.join('')+'</w:pict>');
+   return new Paragraph({children:[new TextRun(key),...pictures],spacing:{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}});
+  }
+  const size={width:Math.round(page.widthPt*20),height:Math.round(page.heightPt*20)};
+  const margin={top:0,bottom:0,left:0,right:0,header:0,footer:0};
+  sections.push({properties:{page:{size,margin}},headers:{default:new Header({children:[part('header')]})},
+    footers:{default:new Footer({children:[part('footer')]})},children:[part('body')]});
+  receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
+   footer:{quantization:[]},tableSpaces:[],sourceMarginTwips:margin,reservedMarginTwips:margin});
+ }
+ const built:ReturnType<typeof buildSections>={sections,imageReferences,receipts,anchors:[],footnotes:{},endingAreas:[],omittedSections:[],leadingExcluded:0};
+ return {built,async apply(zip:any){
+  for(const path of Object.keys(zip.files)){
+   if(!/^word\/(document|header\d+|footer\d+)\.xml$/.test(path))continue;
+   const xml=await zip.file(path).async('string');
+   zip.file(path,xml.replace(/<w:t[^>]*>(FDFormPart\d+)<\/w:t>/g,(_:string,key:string)=>{
+    const fragment=fragments.get(key);
+    if(!fragment)fail('DOCX_SERIALIZATION_FAILED',path,'Unknown page fragment');
+    fragments.delete(key);return fragment;
+   }));
+  }
+  if(fragments.size)fail('DOCX_SERIALIZATION_FAILED','forms','Unplaced page fragments');
+ }};
+}
