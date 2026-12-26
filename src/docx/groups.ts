@@ -154,6 +154,10 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
                 const first = g.rowIds.indexOf(g.firstMemberRowId);
                 if (first < 0 || JSON.stringify(g.prefixRowIds) !== JSON.stringify(g.rowIds.slice(0, first)))
                     unsupported(n.id, 'Prefix must precede first group member in source order');
+                // Keep only the final detail with its subtotal. Earlier rows
+                // can still flow across any number of native Word pages.
+                if(g.summaryRowId)
+                    required(plan.keptRows[t.nodeId],'group.keptRows').push(g.rowIds.at(-1));
                 if (!g.keepStart || !g.prefixRowIds.length)
                     continue;
                 if (g.empty || g.prefixRowIds.length > 2)

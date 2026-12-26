@@ -39,3 +39,22 @@ it('keeps only a short prefix with the first member, including a merged label',a
  const rows=xml.match(/<w:tr>[\s\S]*?<\/w:tr>/g)??[];
  expect(rows.filter(r=>r.includes('<w:keepNext/>'))).toHaveLength(1);
 });
+
+it('keeps the last member with a following native subtotal without binding earlier members',async()=>{
+ const t=groupLabelTemplate(),f=t.areaFormats.meeting,n=f.fragment.nodes,g=f.rowGroups[0];
+ f.inputSchema.fields.companies.items.fields.members.items.fields.qty={type:'number',required:true};
+ g.rowTemplateIds.push('after');
+ g.summary={rowTemplateId:'after',sumFields:['qty']};
+ n.member.props.allowBreak=n.after.props.allowBreak=false;
+ n.afterText.children=[{id:'afterLeaf',type:'field-ref',scope:'item',key:'qty'}];
+ n.table.props.borderStyle='single';
+ n.table.props.borderWidth={unit:'pt',value:.75};
+ const v=take(api.validateTemplate(t)),groups=[{name:'G',members:[{name:'FIRST',qty:1},{name:'LAST',qty:2}]}];
+ const d=take(api.composeDocument(v,take(api.prepareGeneration(v,groupLabelRequest(t,groups)))));
+ const engine=take(await api.createDocxEngine(fonts())),sink=staged();
+ take(await engine.generateDocxTo(d,noImages,sink.output));
+ const z=await JSZip.loadAsync(Buffer.concat(sink.chunks)),xml=await z.file('word/document.xml')!.async('string');
+ const parts=xml.split('<w:p>');
+ expect(parts.find(p=>p.includes('FIRST'))).not.toContain('<w:keepNext/>');
+ expect(parts.find(p=>p.includes('LAST'))).toContain('<w:keepNext/>');
+});

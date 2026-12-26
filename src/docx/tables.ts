@@ -101,7 +101,18 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const sourcePoints = mapped.cells.map(cell => { const padding = nodes[cell.nodeId].props.padding; return { sourceTopPt: padding?.top ? toPoints(padding.top) : 4, sourceBottomPt: padding?.bottom ? toPoints(padding.bottom) : 4 }; });
         const decisions = mapped.cells.map((cell, i) => deriveTableSpace({ plainTextGrid, uniformSingleHalfPointBorder: legacyTableStrokeGeometry(n), ...required(sourcePoints[i], 'table.padding'), sourceTopTwips: cell.paddingTwips.top, sourceBottomTwips: cell.paddingTwips.bottom }));
         const allPadding = !inBand&&decisions.every(d => d.policy === 'border-centre-inset');
-        const adapted = plainTextGrid && allPadding;
+        // Word reserves a stroke outside the text margins. Shared row
+        // margins also take the maxima across columns, even across a span.
+        const width=n.props.borderWidth?toPoints(n.props.borderWidth):0;
+        const groupedInset=!inBand&&plainTextGrid&&n.props.borderStyle==='single'&&!n.props.borders&&
+            n.rowGroups?.length&&n.rowGroups.every((g:{groupLabel?:unknown;summaryRowId?:string})=>g.groupLabel&&g.summaryRowId)&&
+            width>0&&sourcePoints.every(p=>Math.min(p.sourceTopPt,p.sourceBottomPt)>=width/2);
+        const adapted = plainTextGrid && (allPadding||!!groupedInset);
+        if(groupedInset)for(const [i,cell] of mapped.cells.entries()){
+            const decision=required(decisions[i],'table.decision');
+            decision.nativeTopTwips=cell.paddingTwips.top-Math.floor(width*10);
+            decision.nativeBottomTwips=cell.paddingTwips.bottom-Math.ceil(width*10);
+        }
         const border = nativeStroke(resolveTableStroke(n,'insideHorizontal'));
         const sides={top:nativeStroke(resolveTableStroke(n,'top')),right:nativeStroke(resolveTableStroke(n,'right')),bottom:nativeStroke(resolveTableStroke(n,'bottom')),left:nativeStroke(resolveTableStroke(n,'left')),insideHorizontal:border,insideVertical:nativeStroke(resolveTableStroke(n,'insideVertical')),headerBottom:nativeStroke(resolveTableStroke(n,'headerBottom'))};
         // Ordinary open rows inherit the table outline. Explicit cell-level
@@ -115,7 +126,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         // rather than shifting following paragraphs or changing source geometry.
         // Guided rows own a separate frame budget; vertical merges can share
         // margins across physical rows and remain outside this accommodation.
-        const terminalStrokeCompensationPt=adapted&&tableWidthProven(intent,nodeId)&&mapped.cells.every(cell=>{
+        const terminalStrokeCompensationPt=allPadding&&plainTextGrid&&tableWidthProven(intent,nodeId)&&mapped.cells.every(cell=>{
             const c=nodes[cell.nodeId];return (c.props.rowSpan??1)===1&&c.childIds.length>0&&c.childIds.every((id:string)=>{
                 const b=intent.textBlocks.find(t=>t.scope==='nodes'&&t.nodeId===id);
                 return b?.text.trim()&& !sourceGuide(intent,id)&&baselineDecision(intent,'nodes',id)?.policy==='font-metric-exact';
@@ -124,7 +135,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const terminalCells=new Set<string>(nodes[n.rowIds.at(-1)!].cellIds);
         // Same measured half-stroke origin as the vertical mapper. Keep the
         // horizontal accommodation within proven text grids and exact4pt sides.
-        const horizontal=adapted&&mapped.cells.every(cell=>{
+        const horizontal=allPadding&&plainTextGrid&&mapped.cells.every(cell=>{
             const c=nodes[cell.nodeId],padding=c.props.padding;
             return cell.paddingTwips.left===80&&cell.paddingTwips.right===80&&
                 (!padding?.left||toPoints(padding.left)===4)&&(!padding?.right||toPoints(padding.right)===4)&&
@@ -148,8 +159,10 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const isEndingArea=intent.document.sections?.some(s=>s.endingArea?.rootIds.includes(nodeId));
         for(const rid of n.rowIds){
             const ids:string[]=nodes[rid].cellIds;
-            const eligible=!inBand&&!isEndingArea&&!hasVerticalMerge&&ids.every(id=>{
-                const c=nodes[id];return (c.props.colSpan??1)===1&&c.childIds.length>0&&c.childIds.every((id:string)=>nodes[id].type==='text-block'&&nodes[id].props.heightMode!=='fixed'&&!sourceGuide(intent,id));
+            const independent=groupedInset&&ids.every(id=>(nodes[id].props.rowSpan??1)===1)&&
+                ids.reduce((sum,id)=>sum+(nodes[id].props.colSpan??1),0)===n.columns.length;
+            const eligible=!inBand&&!isEndingArea&&(!hasVerticalMerge||independent)&&ids.every(id=>{
+                const c=nodes[id];return (independent||(c.props.colSpan??1)===1)&&c.childIds.length>0&&c.childIds.every((id:string)=>nodes[id].type==='text-block'&&nodes[id].props.heightMode!=='fixed'&&!sourceGuide(intent,id));
             });
             if(distributeVerticalOffsets(ids.map(id=>required(spacePolicy.cells.find(c=>c.nodeId===id),'table.cell.space')),eligible))spacePolicy.verticalOffsetPolicy='row-minimum-margins-and-paragraph-offsets';
         }
