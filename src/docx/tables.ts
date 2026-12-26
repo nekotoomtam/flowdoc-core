@@ -73,11 +73,11 @@ export function nativeFrame(intent:ExportIntent,node:FrameBlock,availableWidth:n
  }});
  return new Table({width,borders,rows:[row],columnWidths:[width.size],layout:TableLayoutType.FIXED});
 }
-function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKeep = false, navigation?: NavigationContext, protectedFlow = false,offsets?:{before:number;after:number}) {
+function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKeep = false, navigation?: NavigationContext, protectedFlow = false,offsets?:{before:number;after:number},measuredLines=false) {
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
- return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
+ return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',bandCellOffsets=false,firstCellRun?:(topTwips:number)=>Run): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -146,9 +146,9 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const spacePolicy: TableSpaceReceipt = { nodeId, scope, cellBorderPolicy: 'explicit-merged-cell-perimeter', terminalStrokeCompensationPt, policy: adapted ? 'border-centre-inset' : 'retain-native', horizontalPolicy: horizontal?(preserveWidth?'border-centre-inset-preserve-width':'border-centre-inset'):'retain-native',verticalOffsetPolicy:'retain-native', mergedCellTopInsets:[], reason: !plainTextGrid ? 'unverified-grid-or-content' : !allPadding ? 'unverified-vertical-padding' : 'bounded-half-stroke-inset', cells: mapped.cells.map((cell, i) => ({ nodeId: cell.nodeId, ...required(sourcePoints[i], 'table.padding'), sourceTopTwips: cell.paddingTwips.top, sourceBottomTwips: cell.paddingTwips.bottom, nativeTopTwips: adapted ? required(decisions[i], 'table.decision').nativeTopTwips : cell.paddingTwips.top, nativeBottomTwips: (adapted ? required(decisions[i], 'table.decision').nativeBottomTwips : cell.paddingTwips.bottom)-(terminalCells.has(cell.nodeId)?Math.round(terminalStrokeCompensationPt*20):0),paragraphBeforeTwips:0,paragraphAfterTwips:0,
             sourceLeftTwips:cell.paddingTwips.left,sourceRightTwips:cell.paddingTwips.right,
             nativeLeftTwips:cell.paddingTwips.left-(horizontal?5:0),nativeRightTwips:cell.paddingTwips.right+(horizontal?(preserveWidth?5:-5):0) })), baselinePolicy: metricParagraphs?'per-paragraph-metric-or-native':'native-at-least-unmatched', baselineMatchVerified: false };
-        if(inBand&&bandCellOffsets){
+        if(cellOffsets){
             // Word shares vertical cell margins across a row, including vMerge continuations.
-            spacePolicy.verticalOffsetPolicy='band-cell-paragraph-offsets';
+            spacePolicy.verticalOffsetPolicy=inBand?'band-cell-paragraph-offsets':'row-minimum-margins-and-paragraph-offsets';
             for(const cell of spacePolicy.cells){
                 cell.paragraphBeforeTwips=cell.nativeTopTwips;cell.nativeTopTwips=0;
                 cell.paragraphAfterTwips=cell.nativeBottomTwips;cell.nativeBottomTwips=0;
@@ -161,7 +161,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
             const ids:string[]=nodes[rid].cellIds;
             const independent=groupedInset&&ids.every(id=>(nodes[id].props.rowSpan??1)===1)&&
                 ids.reduce((sum,id)=>sum+(nodes[id].props.colSpan??1),0)===n.columns.length;
-            const eligible=!inBand&&!isEndingArea&&(!hasVerticalMerge||independent)&&ids.every(id=>{
+            const eligible=!cellOffsets&&!inBand&&!isEndingArea&&(!hasVerticalMerge||independent)&&ids.every(id=>{
                 const c=nodes[id];return (independent||(c.props.colSpan??1)===1)&&c.childIds.length>0&&c.childIds.every((id:string)=>nodes[id].type==='text-block'&&nodes[id].props.heightMode!=='fixed'&&!sourceGuide(intent,id));
             });
             if(distributeVerticalOffsets(ids.map(id=>required(spacePolicy.cells.find(c=>c.nodeId===id),'table.cell.space')),eligible))spacePolicy.verticalOffsetPolicy='row-minimum-margins-and-paragraph-offsets';
@@ -222,12 +222,12 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                         if(nodes[child].type==='text-block'&&inBand)
                             children.push(take(buildTextParagraph(intent,child,{scope,spaceBeforeTwips:offsets.before,spaceAfterTwips:offsets.after,...(navigation?{navigation}:{})})).paragraph);
                         else if (nodes[child].type === 'text-block'&&plan)
-                            children.push(...textParts(intent, child, plan, plan.keptRows[nodeId]?.includes(rid), navigation, row < n.props.headerRowCount || !nodes[rid].props.allowBreak || (n.rowGroups ?? []).some((g: any) => g.keepStart && g.prefixRowIds.length > 0 && g.rowIds.includes(rid)) || (c.props.rowSpan ?? 1) > 1 || (c.props.colSpan ?? 1) > 1 || plan.edges.some(e => e.from === nodeId || e.to === nodeId),offsets));
+                            children.push(...textParts(intent, child, plan, plan.keptRows[nodeId]?.includes(rid), navigation, row < n.props.headerRowCount || !nodes[rid].props.allowBreak || (n.rowGroups ?? []).some((g: any) => g.keepStart && g.prefixRowIds.length > 0 && g.rowIds.includes(rid)) || (c.props.rowSpan ?? 1) > 1 || (c.props.colSpan ?? 1) > 1 || plan.edges.some(e => e.from === nodeId || e.to === nodeId),offsets,cellOffsets));
                         else if(nodes[child].type==='line'){
                             const width=(grid.slice(col,col+pos.span).reduce((sum,n)=>sum+n,0)-space.nativeLeftTwips-space.nativeRightTwips)/20;
                             children.push(nativeRule(nodes[child],width).paragraph);
                         }else if (nodes[child].type === 'image')
-                            children.push(take(buildImageParagraph(intent,child,scope,inBand&&bandCellOffsets?offsets:undefined)).paragraph);
+                            children.push(take(buildImageParagraph(intent,child,scope,inBand&&cellOffsets?offsets:undefined)).paragraph);
                         else if(nodes[child].type==='frame'&&inBand){
                             const width=(grid.slice(col,col+pos.span).reduce((sum,n)=>sum+n,0)-space.nativeLeftTwips-space.nativeRightTwips)/20;
                             children.push(nativeFrame(intent,nodes[child],width,scope,navigation),structuralParagraph());
@@ -239,7 +239,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                 else
                     continuationCells++;
                 if (!children.length) {
-                    children.push(inBand&&bandCellOffsets&&!continuation?structuralParagraph(space.paragraphAfterTwips,space.paragraphBeforeTwips):structuralParagraph());
+                    children.push(cellOffsets&&!continuation?structuralParagraph(space.paragraphAfterTwips,space.paragraphBeforeTwips):structuralParagraph());
                     structuralEmptyParagraphs++;
                 }
                 const fill = c.props.fillColor ?? (pos.row < n.props.headerRowCount ? n.props.headerFillColor : undefined);

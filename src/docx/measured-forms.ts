@@ -1,3 +1,5 @@
+import {buildTable} from './tables.js';
+import {toTwips} from './units.js';
 import {Header,Footer,ImageRun,Paragraph,TextRun,LineRuleType,type ISectionOptions} from 'docx';
 import {documentFlow} from '../layout/documentFlow.js';
 import {fillPageFields} from '../layout/fillPageFields.js';
@@ -37,6 +39,40 @@ export function measuredForm(intent:ExportIntent){return forms.get(intent);}
 const esc=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const pt=(v:number)=>Number(v.toFixed(3))+'pt';
 
+// Keep a single text grid in Word's flow. The closing area stays anchored
+// to the paragraph after the table, so it travels to the final page.
+function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pages'][number]){
+ const s=intent.document.sections?.find(x=>x.sectionId===page.sectionId);
+ if(!s||s.endingArea?.rootStartIndex!==1||draw.pages.filter(x=>x.sectionId===s.sectionId).length!==1)return;
+ const nodes=intent.document.nodes,table=nodes[s.rootIds[0]!];
+ if(table?.type!=='table'||table.columns.length>63||!table.rowIds.length)return;
+ const ids=new Set([table.id]);
+ for(const id of table.rowIds){
+  const row=nodes[id];
+  if(row?.type!=='table-row')return;
+  ids.add(id);
+  for(const key of row.cellIds){
+   const cell=nodes[key];
+   if(cell?.type!=='table-cell'||cell.childIds.some(x=>nodes[x]?.type!=='text-block'))return;
+   ids.add(key);
+   for(const child of cell.childIds)ids.add(child);
+  }
+ }
+ const closing=(id:string)=>!ids.has(id)&&Object.hasOwn(nodes,id);
+ let top=Infinity,end=Infinity;
+ for(const b of page.borders??[]){
+  if(ids.has(b.nodeId))top=Math.min(top,b.y1Pt,b.y2Pt);
+  if(closing(b.nodeId))end=Math.min(end,b.y1Pt,b.y2Pt);
+ }
+ for(const r of page.commands)if(closing(r.nodeId))end=Math.min(end,r.bounds.yPt);
+ for(const r of [...page.images??[],...page.fills??[]])if(closing(r.nodeId))end=Math.min(end,r.yPt);
+ if(!Number.isFinite(end)||top>=end-4||!table.props.borders?.top)return;
+ const result=buildTable(intent,table.id,undefined,end-top-3,'nodes',true);
+ if(!result.ok)return;
+ return {ids,...result.value,margin:{top:Math.round(top*20),bottom:Math.ceil((page.heightPt-end+2)*20),
+   left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
+}
+
 export function formSections(intent:ExportIntent,form:Measured){
  const sections:ISectionOptions[]=[],receipts:any[]=[],fragments=new Map<string,string>();
  const resources=new Map(form.images.map(i=>[i.id,i]));
@@ -45,10 +81,11 @@ export function formSections(intent:ExportIntent,form:Measured){
  for(const page of form.draw.pages){
   const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
   if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
+  const native=nativeBody(intent,form.draw,page);
   function part(kind:'header'|'footer'|'body'){
    const owns=(id:string)=>kind==='header'?Object.hasOwn(source!.header!.nodes,id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
-     !Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
+     !native?.ids.has(id)&&!Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
    const shapes:string[]=[],pictures:ImageRun[]=[];
    const style=(x:number,y:number,w:number,h:number,z:number)=>
     `position:absolute;margin-left:${pt(x)};margin-top:${pt(y)};width:${pt(w)};height:${pt(h)};z-index:${z};mso-position-horizontal:absolute;mso-position-horizontal-relative:page;mso-position-vertical:absolute;mso-position-vertical-relative:page`;
@@ -97,11 +134,11 @@ export function formSections(intent:ExportIntent,form:Measured){
    return new Paragraph({children:[new TextRun(key),...pictures],spacing:{before:0,after:0,line:20,lineRule:LineRuleType.EXACT}});
   }
   const size={width:Math.round(page.widthPt*20),height:Math.round(page.heightPt*20)};
-  const margin={top:0,bottom:0,left:0,right:0,header:0,footer:0};
+  const margin=native?.margin??{top:0,bottom:0,left:0,right:0,header:0,footer:0};
   sections.push({properties:{page:{size,margin}},headers:{default:new Header({children:[part('header')]})},
-    footers:{default:new Footer({children:[part('footer')]})},children:[part('body')]});
+    footers:{default:new Footer({children:[part('footer')]})},children:[...(native?[native.table]:[]),part('body')]});
   receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
-   footer:{quantization:[]},tableSpaces:[],sourceMarginTwips:margin,reservedMarginTwips:margin});
+   footer:{quantization:[]},tableSpaces:native?[native.receipt.spacePolicy]:[],sourceMarginTwips:margin,reservedMarginTwips:margin});
  }
  const built:ReturnType<typeof buildSections>={sections,imageReferences,receipts,anchors:[],footnotes:{},endingAreas:[],omittedSections:[],leadingExcluded:0};
  return {built,async apply(zip:any){

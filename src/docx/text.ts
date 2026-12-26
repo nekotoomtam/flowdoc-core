@@ -29,6 +29,7 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
     end?: number;
     keepNext?: boolean;
     keepLines?: boolean;
+    measuredLines?: boolean;
     spaceBeforeTwips?: number;
     spaceAfterTwips?: number;
     ordinaryBodyOrCell?: boolean;
@@ -146,7 +147,7 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
         const ordinary = options.ordinaryBodyOrCell === true && scope === 'nodes' && !fixed && !fields && !source.props.toc && start === 0 && end === block.text.length && !options.keepNext && !options.keepLines;
         const stroke = {style: BorderStyle.SINGLE, size: 4, color: '000000', space: 1};
         const outline = source.props.outline ? {indent: {left: 40, right: 40}, border: {top: stroke, right: stroke, bottom: stroke, left: stroke}} : {};
-        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...outline, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
-        return { paragraph, receipt: { nodeId, logicalText: block.text.slice(start, end), font: style.font, line: { rule: fixed||exact ? 'exact' : 'atLeast', twips }, visualVerified: false } };
+        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...outline, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact||options.measuredLines ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
+        return { paragraph, receipt: { nodeId, logicalText: block.text.slice(start, end), font: style.font, line: { rule: fixed||exact||options.measuredLines ? 'exact' : 'atLeast', twips }, visualVerified: false } };
     });
 }
