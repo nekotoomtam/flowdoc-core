@@ -29,6 +29,7 @@ export interface RowSource {
  exhausted:()=>never;
 }
 export interface CellTablePageSink {
+ endingHeight?():Promise<number>;
  source?:RowSource;
  pauseAfterPage?:(measuredRows:number,retainedRows:number)=>Promise<void>;
  pass?:TablePass;reusePage?(page:number,tail:boolean):boolean;
@@ -464,6 +465,17 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
      const earlier=base+remaining[carry]!.offset+c.padding.bottom;
      if(earlier>=from-eps&&earlier<cut-eps){cut=Math.max(from,earlier);paragraphCut=true;}
     }
+   }
+  }
+  // A complete, independent last row can travel with the closing area. Never
+  // move the only row left on this page or split a row to satisfy this preference.
+  if(s.endingHeight&&independent&&!pause&&!pass&&headerCount&&t.props.repeatHeaderRows&&
+     cut>=g.ys.at(-1)!-eps&&g.ys.at(-2)!>from+eps){
+   const last=d.nodes[rowIds.at(-1)!],start=g.ys.at(-2)!;
+   if(last?.type==='table-row'&&!last.props.allowBreak&&
+      pending.some(l=>l.start>=start-eps)&&pending.some(l=>l.end<=start+eps)){
+    const reserve=await s.endingHeight();
+    if(cut-from+reserve>capacity+eps&&hh+cut-start+reserve<=(s.nextCapacity??0)+eps)cut=start;
    }
   }
   const hasLine=pending.some(l=>l.start>=from-eps&&l.end<=cut+eps);

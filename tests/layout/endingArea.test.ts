@@ -71,3 +71,21 @@ it('absorbs table adjacency into bottom-placement space rather than adding a gap
  expect(draw.pages).toHaveLength(1);expect(draw.pages[0].commands.map(c=>c.text)).toEqual(['BODY','SIGN']);
  expect(Math.max(...draw.pages[0].borders!.map(b=>b.y2Pt))).toBeCloseTo(top+100);
 });
+
+it.each([[3,2],[4,2],[4,5]])('keeps a final protected row with a fitting ending (%i rows, %i lines)',async(count,lines)=>{
+ const d=endingDocument('BODY',Array(lines).fill('SIGN').join('\n'),100);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:count+1},(_,i)=>{
+  const row='row'+i,cell='cell'+i,text='text'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'leaf'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:150,unit:'pt'}}],rowIds};
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
+ expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R'+count]:[]),...Array(lines).fill('SIGN')]);
+});

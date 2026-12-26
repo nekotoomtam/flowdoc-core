@@ -193,14 +193,14 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
             current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
     });
-    const table = async (t: Table) => {
+    const table = async (t: Table, endingHeight?:()=>Promise<number>) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
             // Shift the entire grid, including repeated headings, fills and borders.
             // The page clip and the available width remain in section coordinates.
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
-            await cellTableFlow(d, t, runtime, {bounded,
+            await cellTableFlow(d, t, runtime, {bounded,...(endingHeight?{endingHeight}:{}),
                 ...(bounds?.rows?{source:{...bounds.rows,save:point=>bounds.rows!.save({...point,serial,page:pages.length})}}:{}),
                 ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
                     bounds.signal?.throwIfAborted();
@@ -339,7 +339,12 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     // y if it must continue on a fresh page, so no leading gap leaks.
                     if(y>top+epsilon)y+=gap;
                 }
-                await table(n);
+                // Only the body table immediately preceding a bottom area may reserve space.
+                const follows=ending?.rootIds.length&&section.rootIds[ending.rootStartIndex-1]===id;
+                await table(n,follows?async()=>{
+                    const size=await measure(geometry(sectionPageIndex));
+                    return size.pages===1?size.height:Infinity;
+                }:undefined);
             }
             else if (n?.type === 'text-block') {
                 if (n.props.heightMode === 'fixed') {
@@ -408,19 +413,26 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         };
         const instances=(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.rootStartIndex!==undefined).sort((a,b)=>a.rootStartIndex!-b.rootStartIndex!);
         const ending=section.endingArea;
+        // Measure only this Area with the same shared flow, never caller fit
+        // hints. It has no endingArea, so this bounded probe cannot recurse.
+        const measured=new Map<string,{pages:number;height:number}>();
+        const measure=async(g:{top:number;bottom:number})=>{
+            if(!ending)throw new Error('Missing ending area');
+            const key=g.top+':'+g.bottom;
+            const prior=measured.get(key);
+            if(prior)return prior;
+            const {endingArea:_,header:__,footer:___,...source}=section;
+            let extent=0;
+            const probe:ResolvedDocument={...d,rootIds:ending.rootIds,sections:[{...source,rootIds:ending.rootIds,headerMode:'none',footerMode:'none',page:{...section.page,margin:{...section.page.margin,top:{unit:'pt',value:g.top},bottom:{unit:'pt',value:heightPt-g.bottom}}}}],
+                formatInstances:(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.areaId===ending.areaId).map(f=>({...f,...f.rootStartIndex===undefined?{}:{rootStartIndex:f.rootStartIndex-ending.rootStartIndex}}))};
+            const draw=await documentFlow(probe,runtime,images,{maxPages:bounds?.maxPages??10000,...bounds?.signal?{signal:bounds.signal}:{},maxImagePlacements:bounds?.maxImagePlacements??10000,onSectionEnd:e=>{extent=e.y-e.top;}});
+            const result={pages:draw.pages.length,height:extent};
+            measured.set(key,result);
+            return result;
+        };
         const renderEnding=async()=>{
             if(!ending?.rootIds.length)return;
             if(pendingBreak){if(y>top+epsilon)nextPage();pendingBreak=false;}
-            // Measure only this Area with the same shared flow, never caller fit
-            // hints. It has no endingArea, so this bounded probe cannot recurse.
-            const measure=async(g:{top:number;bottom:number})=>{
-                const {endingArea:_,header:__,footer:___,...source}=section;
-                let extent=0;
-                const probe:ResolvedDocument={...d,rootIds:ending.rootIds,sections:[{...source,rootIds:ending.rootIds,headerMode:'none',footerMode:'none',page:{...section.page,margin:{...section.page.margin,top:{unit:'pt',value:g.top},bottom:{unit:'pt',value:heightPt-g.bottom}}}}],
-                    formatInstances:(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.areaId===ending.areaId).map(f=>({...f,...f.rootStartIndex===undefined?{}:{rootStartIndex:f.rootStartIndex-ending.rootStartIndex}}))};
-                const draw=await documentFlow(probe,runtime,images,{maxPages:bounds?.maxPages??10000,...bounds?.signal?{signal:bounds.signal}:{},maxImagePlacements:bounds?.maxImagePlacements??10000,onSectionEnd:e=>{extent=e.y-e.top;}});
-                return {pages:draw.pages.length,height:extent};
-            };
             let size=await measure({top,bottom});
             const adjacent=previousRoot&&d.nodes[previousRoot]?.type==='table'&&d.nodes[ending.rootIds[0]!]?.type==='table';
             const gap=adjacent?(runtime.spacingProbe?.tableBoundaryPt?.(previousRoot!,ending.rootIds[0]!)??0):0;
