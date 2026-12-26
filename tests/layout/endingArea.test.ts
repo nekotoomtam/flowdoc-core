@@ -89,3 +89,23 @@ it.each([[3,2],[4,2],[4,5]])('keeps a final protected row with a fitting ending 
  expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
  expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R'+count]:[]),...Array(lines).fill('SIGN')]);
 });
+
+it.each([2,5])('carries a whole final keepStart group only when the ending fits (%i lines)',async lines=>{
+ const d=endingDocument('BODY',Array(lines).fill('SIGN').join('\n'),100);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:5},(_,i)=>{
+  const row='r'+i,cell='c'+i,text='t'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'l'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{columnIndex:0,colSpan:2,padding:{top:{unit:"pt",value:0},bottom:{unit:"pt",value:0}}},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:75,unit:'pt'}},{width:{value:75,unit:'pt'}}],
+  rowIds,rowGroups:[1,3].map((i,index)=>({groupId:'g',groupIndex:index,rowIds:rowIds.slice(i,i+2),prefixRowIds:[rowIds[i]!],
+    firstMemberRowId:rowIds[i+1]!,keepStart:true,empty:false}))};
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R3','R4']:[]),...Array(lines).fill('SIGN')]);
+ expect(pages.flat().filter(v=>v.startsWith('R'))).toEqual(['R1','R2','R3','R4']);
+});

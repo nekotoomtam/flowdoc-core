@@ -485,6 +485,21 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
     }
    }
   }
+  // Move a protected final group as a unit when a bottom area would
+  // otherwise be alone. Never cut a span, a group already in progress,
+  // or the only group on this page. Horizontal merges stay within a row.
+  const tail=starts.at(-1);
+  if(s.endingHeight&&tail&&!tail.relaxed&&!pause&&!pass&&!s.bounded&&headerCount&&t.props.repeatHeaderRows&&
+     tail.group.rowIds.at(-1)===rowIds.at(-1)&&!tail.group.groupLabel&&!tail.group.summaryRowId&&
+     cut>=g.ys.at(-1)!-eps&&g.ys[tail.start]!>from+eps){
+   const start=g.ys[tail.start]!;
+   if(tail.group.rowIds.every(id=>{const row=d.nodes[id];return row?.type==='table-row'&&!row.props.allowBreak;})&&
+      body.every(c=>c.row>=tail.start||c.row+c.rowSpan<=tail.start)&&
+      pending.some(l=>l.start>=start-eps)&&pending.some(l=>l.end<=start+eps)){
+    const reserve=await s.endingHeight();
+    if(cut-from+reserve>capacity+eps&&hh+cut-start+reserve<=(s.nextCapacity??0)+eps)cut=start;
+   }
+  }
   // A complete, independent last row can travel with the closing area. Never
   // move the only row left on this page or split a row to satisfy this preference.
   if(s.endingHeight&&independent&&!pause&&!pass&&headerCount&&t.props.repeatHeaderRows&&
