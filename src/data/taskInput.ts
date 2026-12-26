@@ -2,7 +2,7 @@ import {assemblyKey,instanceSectionId,coverOrder} from './prepareAssembly.js';
 import type {ValidatedTemplate,ObjectSchema,AreaField,ArrayField,StringField,NumberField,ImageField} from '../template/types.js';
 import type {Result,Issue} from '../result.js';
 import {ExactLookup, formulaSource, NumericSum, validNumber} from './numericValues.js';
-import {calculateComputedText} from './computedValues.js';
+import {calculateComputedText,PackageTotal} from './computedValues.js';
 import {validateField} from './validateValues.js';
 import {TemplateAccess} from '../template/taskAccess.js';
 import {retainTaskRecord} from './taskRecord.js';
@@ -56,7 +56,28 @@ async function walkTaskInput(template:ValidatedTemplate,input:TaskValue,options:
      const raw=await get(source,key);
      return raw?scalar(raw,path+'/'+esc(key)):(schema.fields[key] as StringField).default??'';
     }
-    const result=calculateComputedText(await input(quantity),await input(unit));
+    let result:string|undefined;
+    if(f.computed.calculation==='packageTotalInWords'){
+     const key=f.computed.arrayField,array=schema.fields[key] as ArrayField,base=path+'/'+esc(key);
+     const rows=await get(source,key)??memory(array.default??[]),total=new PackageTotal();
+     if(await rows.kind()!=='array')return fail('TYPE_MISMATCH',base);
+     let i=0;
+     for await(const row of rows.elements()){
+      check();const at=base+'/'+i++;
+      if(i>limits.maxRecords)return fail('LIMIT_EXCEEDED',base);
+      await record(row,at,false);
+      if(await row.kind()!=='object')return fail('TYPE_MISMATCH',at);
+      const lease=await retainTaskRecord(row);
+      try{
+       const read=async(name:string)=>{
+        const raw=await get(lease.value,name);
+        return raw?scalar(raw,at+'/'+esc(name)):array.items.fields[name]?.default??'';
+       };
+       if(!total.add(await read(quantity),await read(unit)))return fail('INVALID_DATA',at);
+      }finally{lease.release();}
+     }
+     result=total.text();
+    }else result=calculateComputedText(await input(quantity),await input(unit));
     if(result===undefined)fail('INVALID_DATA',path+'/'+esc(quantity));
     if(normalized&&(!value||await scalar(value,p)!==result))fail('INVALID_DATA',p);
     await write(JSON.stringify(result));

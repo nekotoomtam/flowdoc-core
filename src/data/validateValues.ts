@@ -6,7 +6,7 @@ import type {ObjectSchema} from '../template/types.js';
 import type {PreparedData,PreparedItem} from './types.js';
 import {object,own,text,issue} from '../template/checks.js';
 import {ExactLookup, formulaSource, NumericSum, validNumber} from './numericValues.js';
-import {calculateComputedText} from './computedValues.js';
+import {calculateComputedText,PackageTotal} from './computedValues.js';
 import {normalizeReportDate,validCalendarDate} from './dateValues.js';
 export type ValueMode='request'|'prepared';
 export const actualType=(v:unknown)=>v===null?'null':Array.isArray(v)?'array':typeof v==='undefined'?'null':typeof v as 'string'|'number'|'boolean'|'object'|'array'|'null';
@@ -69,7 +69,20 @@ export function validateValues(schema:ObjectSchema,input:unknown,path:string,iss
   if(field.type!=='string'||!field.computed)continue;
   const p=path+'.'+key,{quantity,unit}=field.computed.inputs;
   if(mode==='request'&&own(data,key)){issues.push(issue('INVALID_DATA',p,'Computed variable is read-only'));continue;}
-  const result=calculateComputedText(out[quantity],out[unit]);
+  let result:string|undefined;
+  if(field.computed.calculation==='packageTotalInWords'){
+   const total=new PackageTotal(),rows=out[field.computed.arrayField];
+   if(!Array.isArray(rows))continue;
+   let valid=true;
+   for(const [i,row] of rows.entries()){
+    if(!object(row)||!total.add(row[quantity],row[unit])){
+     issues.push(issue('INVALID_DATA',path+'.'+field.computed.arrayField+'.'+i,'Enter a whole package count and use the same unit for all rows'));
+     valid=false;break;
+    }
+   }
+   if(!valid)continue;
+   result=total.text();
+  }else result=calculateComputedText(out[quantity],out[unit]);
   if(result===undefined){issues.push(issue('INVALID_DATA',path+'.'+quantity,'Enter a non-negative whole package quantity'));continue;}
   if(mode==='prepared'&&(!own(data,key)||data[key]!==result))issues.push(issue('INVALID_DATA',p));
   else store(key,result);

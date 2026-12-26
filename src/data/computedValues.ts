@@ -2,8 +2,13 @@ import type {ComputedText, ObjectSchema} from '../template/types.js';
 import {keys, object, own} from '../template/checks.js';
 
 export function isComputedText(value: unknown, schema: ObjectSchema): value is ComputedText {
- if(!object(value)||!keys(value,['calculation','inputs'])||value.calculation!=='packageQuantityInWords'
-   ||!object(value.inputs)||!keys(value.inputs,['quantity','unit']))return false;
+ if(!object(value)||!object(value.inputs)||!keys(value.inputs,['quantity','unit']))return false;
+ if(value.calculation==='packageTotalInWords'){
+  if(!keys(value,['calculation','inputs','arrayField'])||typeof value.arrayField!=='string'||!own(schema.fields,value.arrayField))return false;
+  const array=schema.fields[value.arrayField];
+  if(array?.type!=='array'||!object(array.items)||!object(array.items.fields))return false;
+  schema=array.items;
+ }else if(value.calculation!=='packageQuantityInWords'||!keys(value,['calculation','inputs']))return false;
  const {quantity,unit}=value.inputs;
  if(quantity===unit)return false;
  return [quantity,unit].every(key=>typeof key==='string'&&own(schema.fields,key)
@@ -41,4 +46,23 @@ export function englishInteger(digits:string):string {
   if(group)parts.unshift([groupWords(group),scales[scale]].filter(Boolean).join(' '));
  }
  return parts.join(' ')||small[0]!;
+}
+
+/** A section total must never silently combine different units or round a quantity. */
+export class PackageTotal {
+ private total=0;
+ private unit='';
+ add(quantity:unknown,unit:unknown):boolean {
+  if(typeof quantity!=='string'||typeof unit!=='string')return false;
+  const q=quantity.trim(),label=unit.trim().replace(/\s+/g,' ').toUpperCase();
+  if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(q)||!label||this.unit&&this.unit!==label)return false;
+  const sum=this.total+Number(q.replaceAll(',',''));
+  if(!Number.isSafeInteger(sum)||sum>=1e15)return false;
+  this.total=sum;this.unit=label;
+  return true;
+ }
+ text():string {
+  const words=englishInteger(String(this.total)).replace(/\b(TWENTY|THIRTY|FORTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY) (ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE)\b/g,'$1-$2');
+  return this.unit?'SAY : '+words+' '+this.unit+' ONLY.':'';
+ }
 }
