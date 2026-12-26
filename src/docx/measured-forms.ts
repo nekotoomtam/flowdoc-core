@@ -109,9 +109,15 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  // Reserve the closing height in the flow instead of on every page.
  // Word moves this single exact-height paragraph intact on row edits.
  const closingLine=moving?Math.max(20,reserved-bottom+20):20;
- const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,!!tail&&!!s.footer);
+ // A native row stops at its content. Use the full-height strokes already
+ // measured by Core as a repeating page layer, independent of row count.
+ const dividers=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all'?
+  (page.borders??[]).filter(b=>b.nodeId===table.id&&b.x1Pt===b.x2Pt&&Math.abs(b.y1Pt-top)<.01&&
+    Math.abs(b.y2Pt-(page.heightPt-bottom/20))<.1):[];
+ if(dividers.length&&dividers.length!==table.columns.length-1)return;
+ const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,!!tail&&!!s.footer,dividers.length>0);
  if(!result.ok)return;
- return {grid:table,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
+ return {grid:table,dividers,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -148,6 +154,7 @@ export function formSections(intent:ExportIntent,form:Measured){
  const resources=new Map(form.images.map(i=>[i.id,i]));
  const fonts=new Map(Object.values(intent.styles).map(s=>[s.font.id,s.font]));
  const bookmarks:string[]=[];
+ const tableScales:Map<string,number>[]=[];
  const summaries:ReturnType<typeof inlineTankTotal>[]=[];
  let serial=0,imageReferences=0;
  const consumed=new Set<DrawDocument['pages'][number]>();
@@ -159,7 +166,20 @@ export function formSections(intent:ExportIntent,form:Measured){
   if(native)for(const next of native.continuations)consumed.add(next);
   const bookmark='FDGrid'+sections.length+'Rows';
   const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
-  if(native){bookmarks.push(bookmark);summaries.push(inlineTankTotal(intent.document,native.grid));}
+  if(native){
+   bookmarks.push(bookmark);
+   summaries.push(inlineTankTotal(intent.document,native.grid));
+   // Compensate for Word rounding up to half points, within this native
+   // table only. Leave ambiguous same-text runs at their natural width.
+   const scales=new Map<string,number>();
+   for(const sheet of [page,...native.continuations])for(const run of sheet.commands){
+    if(!native.ids.has(run.nodeId)||!run.text.trim())continue;
+    const half=Math.round(run.fontSizePt*2),key=half+':'+esc(run.text);
+    const scale=Math.round(200*run.fontSizePt/half);
+    scales.set(key,scale>=95&&scale<100&&(!scales.has(key)||scales.get(key)===scale)?scale:0);
+   }
+   tableScales.push(scales);
+  }
   function part(kind:'header'|'footer'|'body'){
    const layer=native?.tail&&(kind==='body'||kind==='footer'&&source!.footerMode==='continuation')?native.tail:page;
    // Native Word repeats the footer. Anchor signed images to the final
@@ -178,7 +198,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
    };
    for(const f of layer.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
-   for(const b of layer.borders??[])if(owns(b.nodeId)){
+   for(const b of layer.borders??[])if(owns(b.nodeId)||kind==='header'&&native?.dividers.includes(b)){
     const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
     if(b.style==='dashed'&&(x===r||y===t)){
      const len=Math.abs(r-x)+Math.abs(t-y);
@@ -254,6 +274,12 @@ export function formSections(intent:ExportIntent,form:Measured){
    if(path==='word/document.xml'){
     let i=0;
     xml=xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g,table=>{
+     table=table.replace(/<w:r>[\s\S]*?<\/w:r>/g,run=>{
+      const size=run.match(/<w:sz w:val="(\d+)"\/>/)?.[1];
+      const text=run.match(/<w:t xml:space="preserve">([^<]+)<\/w:t>/)?.[1];
+      const scale=size&&text&&tableScales[i]?.get(size+':'+text);
+      return scale?run.replace('<w:sz ','<w:w w:val="'+scale+'"/><w:sz '):run;
+     });
      table=putTableTotal(table,summaries[i]);
      const name=bookmarks[i++];
      if(!name)fail('DOCX_SERIALIZATION_FAILED',path,'Unexpected table');

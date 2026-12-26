@@ -7,7 +7,7 @@ import {nativeStroke} from './borders.js';
 import {columnGeometry} from '../composition/columnGeometry.js';
 import {paperSizePt} from '../composition/paperSize.js';
 import type {ColumnsBlock} from '../composition/resolvedDocument.js';
-import { columnGrid, toPoints } from './units.js';
+import { columnGrid, toPoints, toTwips } from './units.js';
 import { deriveTableSpace, type TableSpaceDecision } from './geometry-policy.js';
 import { Table, TableRow, TableCell, Paragraph, WidthType, TableLayoutType, BorderStyle, VerticalMergeType, LineRuleType, HeightRule, type FileChild, type Run } from 'docx';
 import { capture, fail, type ExportIntent, type Result } from './types.js';
@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -152,6 +152,19 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
             for(const cell of spacePolicy.cells){
                 cell.paragraphBeforeTwips=cell.nativeTopTwips;cell.nativeTopTwips=0;
                 cell.paragraphAfterTwips=cell.nativeBottomTwips;cell.nativeBottomTwips=0;
+            }
+        }
+        if(pageDividers&&n.props.headerRowCount===1){
+            // Word adds the two horizontal strokes to the header height,
+            // plus one structural paragraph in the empty spacer row.
+            const first=nodes[n.rowIds[0]],spacer=nodes[n.rowIds[1]];
+            const head=new Set(first.cellIds);
+            const gap=new Set(spacer?.cellIds.every((id:string)=>!nodes[id].childIds.length)?spacer.cellIds:[]);
+            for(const cell of spacePolicy.cells){
+                if(head.has(cell.nodeId)&&n.props.borders?.top?.width)
+                    cell.paragraphBeforeTwips=Math.max(0,cell.paragraphBeforeTwips-toTwips(n.props.borders.top.width));
+                if(gap.has(cell.nodeId)&&n.props.borders?.headerBottom?.width)
+                    cell.paragraphAfterTwips=Math.max(0,cell.paragraphAfterTwips-toTwips(n.props.borders.headerBottom.width)-20);
             }
         }
         const plan=inBand?undefined:take(deriveReadingPlan(intent));
@@ -256,7 +269,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                 const noBorder = { style: BorderStyle.NONE, size: 0, color: border.color };
                 const topBorder=row===0?sides.top:row===n.props.headerRowCount?sides.headerBottom:sides.insideHorizontal;
                 const bottomBorder=row===n.rowIds.length-1?sides.bottom:row===n.props.headerRowCount-1?sides.headerBottom:sides.insideHorizontal;
-                const cellBorders = { ...(inheritOpenBodyEdges && row > n.props.headerRowCount ? {} : { top: continuation ? noBorder : topBorder }), ...(inheritOpenBodyEdges && row >= n.props.headerRowCount && row < n.rowIds.length - 1 ? {} : { bottom: row < pos.row + pos.rowSpan - 1 ? noBorder : bottomBorder }), left: col===0?sides.left:sides.insideVertical, right: col+pos.span===grid.length?sides.right:sides.insideVertical };
+                const cellBorders = { ...(inheritOpenBodyEdges && row > n.props.headerRowCount ? {} : { top: continuation ? noBorder : topBorder }), ...(inheritOpenBodyEdges && row >= n.props.headerRowCount && row < n.rowIds.length - 1 ? {} : { bottom: row < pos.row + pos.rowSpan - 1 ? noBorder : bottomBorder }), left: col===0?sides.left:pageDividers?noBorder:sides.insideVertical, right: col+pos.span===grid.length?sides.right:pageDividers?noBorder:sides.insideVertical };
                 cells.push(new TableCell({ children, borders: cellBorders, width: { type: WidthType.DXA, size: grid.slice(col, col + pos.span).reduce((a, b) => a + b, 0) }, ...(pos.span > 1 ? { columnSpan: pos.span } : {}), ...(pos.rowSpan > 1 ? { verticalMerge: continuation ? VerticalMergeType.CONTINUE : VerticalMergeType.RESTART } : {}), margins: { top: space.nativeTopTwips+(framed?space.paragraphBeforeTwips:0), right: space.nativeRightTwips, bottom: space.nativeBottomTwips+(framed?space.paragraphAfterTwips:0), left: space.nativeLeftTwips }, ...(fill ? { shading: { fill } } : {}) }));
                 col += pos.span;
             }

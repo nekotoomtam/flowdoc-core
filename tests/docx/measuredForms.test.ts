@@ -104,6 +104,21 @@ it('anchors the closing-only page after the item table but preserves a real cont
   expect(body).toContain('<w:titlePg/>');
   expect(body).not.toContain('Continuation');
   expect((await Promise.all(packed.file(/^word\/footer\d+\.xml$/).map(f=>f.async('string')))).join('')).toContain('Continuation');
+  // Full-height grid strokes belong to the repeating page layer. The
+  // table remains a single editable Word table through the closing region.
+  s.headerMode='all';s.footerMode='all';
+  d.nodes.body.props.extendVerticalBordersToBodyEnd=true;
+  pages[1]!.borders![0]={...edge,y1Pt:347,y2Pt:347};
+  for(const x of [138,248])pages[0]!.borders!.push({...edge,x1Pt:x,x2Pt:x,y1Pt:347,y2Pt:495});
+  pages[1]!.commands.push({...run,nodeId:'c01t',text:'3',fontSizePt:9.8});
+  const repeated=render();
+  const archive=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:repeated.built.sections})));
+  await repeated.apply(archive);
+  const headers=await Promise.all(archive.file(/^word\/header\d+\.xml$/).map(f=>f.async('string')));
+  expect(headers.join('').match(/height:148pt/g)).toHaveLength(2);
+  const content=await archive.file('word/document.xml')!.async('string');
+  expect(content.match(/<w:tbl>/g)).toHaveLength(1);
+  expect(content).toContain('<w:w w:val="98"/>');
   pages[1]!.commands.push(run);
   expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}
