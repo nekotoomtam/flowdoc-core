@@ -4,7 +4,8 @@ import {keys, object, own} from '../template/checks.js';
 export function isComputedText(value: unknown, schema: ObjectSchema): value is ComputedText {
  if(!object(value)||!object(value.inputs)||!keys(value.inputs,['quantity','unit']))return false;
  if(value.calculation==='packageTotalInWords'){
-  if(!keys(value,['calculation','inputs','arrayField'])||typeof value.arrayField!=='string'||!own(schema.fields,value.arrayField))return false;
+  if(own(value,'format')&&value.format!=='rectangularTank')return false;
+  if(!keys(value,['calculation','inputs','arrayField','format'])||typeof value.arrayField!=='string'||!own(schema.fields,value.arrayField))return false;
   const array=schema.fields[value.arrayField];
   if(array?.type!=='array'||!object(array.items)||!object(array.items.fields))return false;
   schema=array.items;
@@ -50,12 +51,14 @@ export function englishInteger(digits:string):string {
 
 /** A section total must never silently combine different units or round a quantity. */
 export class PackageTotal {
+ constructor(private readonly format?:'rectangularTank'){}
  private total=0;
  private unit='';
  add(quantity:unknown,unit:unknown):boolean {
   if(typeof quantity!=='string'||typeof unit!=='string')return false;
   const q=quantity.trim(),label=unit.trim().replace(/\s+/g,' ').toUpperCase();
   if(!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(q)||!label||this.unit&&this.unit!==label)return false;
+  if(this.format==='rectangularTank'&&label!=='TK')return false;
   const sum=this.total+Number(q.replaceAll(',',''));
   if(!Number.isSafeInteger(sum)||sum>=1e15)return false;
   this.total=sum;this.unit=label;
@@ -63,6 +66,8 @@ export class PackageTotal {
  }
  text():string {
   const words=englishInteger(String(this.total)).replace(/\b(TWENTY|THIRTY|FORTY|FIFTY|SIXTY|SEVENTY|EIGHTY|NINETY) (ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE)\b/g,'$1-$2');
+  if(this.format==='rectangularTank'&&this.unit)
+   return 'SAY '+this.total+' : '+words+' TANK'+(this.total===1?'':'S')+', RECTANGULAR ONLY.';
   return this.unit?'SAY : '+words+' '+this.unit+' ONLY.':'';
  }
 }

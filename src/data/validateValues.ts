@@ -71,7 +71,7 @@ export function validateValues(schema:ObjectSchema,input:unknown,path:string,iss
   if(mode==='request'&&own(data,key)){issues.push(issue('INVALID_DATA',p,'Computed variable is read-only'));continue;}
   let result:string|undefined;
   if(field.computed.calculation==='packageTotalInWords'){
-   const total=new PackageTotal(),rows=out[field.computed.arrayField];
+   const total=new PackageTotal(field.computed.format),rows=out[field.computed.arrayField];
    if(!Array.isArray(rows))continue;
    let valid=true;
    for(const [i,row] of rows.entries()){

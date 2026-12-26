@@ -1,7 +1,7 @@
 import type {BoundLink} from '../composition/linkContract.js';
 import type {ResolvedDocument,TextBlock,TextInline,InlineStyleOverride,Table,TableRow,TableCell,PageBreak,ImageBlock,ContentsBlock,LineBlock,FrameBlock,ColumnsBlock} from '../composition/resolvedDocument.js';
 export type ComputedText = {inputs:{quantity:string;unit:string}} & (
- {calculation:'packageQuantityInWords'} | {calculation:'packageTotalInWords';arrayField:string}
+ {calculation:'packageQuantityInWords'} | {calculation:'packageTotalInWords';arrayField:string;format?:'rectangularTank'}
 );
 export interface NumberFormula {operation:'sum';source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}
 export interface NumberField {type:'number';required?:boolean;default?:number;formula?:NumberFormula;label?:string;description?:string}

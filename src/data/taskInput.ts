@@ -59,7 +59,7 @@ async function walkTaskInput(template:ValidatedTemplate,input:TaskValue,options:
     let result:string|undefined;
     if(f.computed.calculation==='packageTotalInWords'){
      const key=f.computed.arrayField,array=schema.fields[key] as ArrayField,base=path+'/'+esc(key);
-     const rows=await get(source,key)??memory(array.default??[]),total=new PackageTotal();
+     const rows=await get(source,key)??memory(array.default??[]),total=new PackageTotal(f.computed.format);
      if(await rows.kind()!=='array')return fail('TYPE_MISMATCH',base);
      let i=0;
      for await(const row of rows.elements()){

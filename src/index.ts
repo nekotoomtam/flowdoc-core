@@ -50,4 +50,5 @@ export {normalizeTaskInput} from './data/taskInput.js';
 export type {TaskValue,TaskImageContext,TaskImageResource,TaskInputOptions,TaskInputLimits,TaskInputSummary} from './data/taskInput.js';
 
 /** Allows importers to select formulas understood by this package revision. */
+export const supportedComputedTextFormats = Object.freeze(['rectangularTank'] as const);
 export const supportedComputedText = Object.freeze(['packageQuantityInWords','packageTotalInWords'] as const);
