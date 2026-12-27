@@ -52,3 +52,30 @@ it('addresses the physical Word quantity column without summing identifiers or w
  row('other',['','','UN 9876']);
  expect(inlineTankTotal(d,grid)).toBeUndefined();
 });
+
+it('sums one quantity per group only when the detail leaves its ordinal empty',()=>{
+ const d:any={nodes:{}};
+ const table:any={columns:[{},{},{},{},{}],props:{headerRowCount:1},rowIds:['heading'],rowGroups:[]};
+ for(const [i,qty] of ['45','52'].entries()){
+  const row='prefix'+i,detail='detail'+i;
+  table.rowIds.push(row,detail);
+  table.rowGroups.push({prefixRowIds:[row],rowIds:[row,detail],firstMemberRowId:detail});
+  d.nodes[row]={id:row,type:'table-row',cellIds:['empty',row+'q',row+'u','empty','empty']};
+  d.nodes[detail]={id:detail,type:'table-row',cellIds:['empty','empty','merged']};
+  for(const [key,value] of [['q',qty],['u','COIL']]){
+   d.nodes[row+key]={type:'table-cell',props:{},childIds:[row+key+'t']};
+   d.nodes[row+key+'t']={type:'text-block',children:[{type:'text',text:value}]};
+  }
+ }
+ d.nodes.empty={type:'table-cell',props:{},childIds:[]};
+ d.nodes.merged={type:'table-cell',props:{colSpan:3},childIds:['detailText']};
+ const fields=()=>packageFields(d,table,'FDGrid0Rows');
+ const label='SAY : NINETY-SEVEN COIL ONLY.';
+ expect(fields().get(label)?.map(p=>p.text).join('')).toBe(label);
+ expect(fields().get(label)?.[1]?.code).toContain('SUM(FDGrid0Rows B:B)');
+ d.nodes.detail1.cellIds[1]='prefix1q';
+ expect(fields().size).toBe(0);
+ d.nodes.detail1.cellIds[1]='empty';
+ d.nodes.prefix1ut.children[0].text='BOX';
+ expect(fields().size).toBe(0);
+});

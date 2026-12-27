@@ -1,3 +1,4 @@
+import {prepareReadingMeasurements} from './reading-measurements.js';
 import {inlineTankTotal,packageFields,pagePieces,type Piece} from './form-fields.js';
 import {buildTable} from './tables.js';
 import {toTwips} from './units.js';
@@ -33,6 +34,10 @@ export async function measureForm(intent:ExportIntent,source:ResolvedDocument,im
   const draw=await documentFlow(source,runtime,meta,{maxPages:2000,maxImagePlacements:10000,signal});
   await fillPageFields(draw,runtime);
   if(draw.pages.some(p=>p.commands.some(c=>c.links?.length)))fail('DOCX_CAPABILITY_UNSUPPORTED','forms.links','Linked forms require native flow');
+  // Native grouped rows need the actual shaped prefix and first detail
+  // extents before deriving keepNext. The font envelope alone may be infinite.
+  if(Object.values(intent.document.nodes).some(n=>n.type==='table'&&n.rowGroups?.some(g=>g.keepStart&&g.prefixRowIds.length)))
+   await prepareReadingMeasurements(intent,runtime,signal);
   forms.set(intent,{draw,images});
  }finally{runtime.dispose();await session.close();}
 }

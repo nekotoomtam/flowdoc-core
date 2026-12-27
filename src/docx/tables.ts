@@ -154,6 +154,16 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
                 cell.paragraphAfterTwips=cell.nativeBottomTwips;cell.nativeBottomTwips=0;
             }
         }
+        // In a measured, open grouped grid the source header padding
+        // already includes the two strokes Word adds outside the text.
+        if(cellOffsets&&!inBand&&!pageDividers&&n.rowGroups?.length&&n.props.headerRowCount===1&&
+           n.props.repeatHeaderRows&&n.props.borderStyle==='none'&&n.props.borders?.top?.width&&n.props.borders.headerBottom?.width){
+            const heading=new Set(nodes[n.rowIds[0]].cellIds);
+            for(const cell of spacePolicy.cells)if(heading.has(cell.nodeId)){
+                cell.paragraphBeforeTwips=Math.max(0,cell.paragraphBeforeTwips-toTwips(n.props.borders.top.width));
+                cell.paragraphAfterTwips=Math.max(0,cell.paragraphAfterTwips-toTwips(n.props.borders.headerBottom.width));
+            }
+        }
         if(pageDividers&&n.props.headerRowCount===1){
             // Word adds the two horizontal strokes to the header height,
             // plus one structural paragraph in the empty spacer row.
