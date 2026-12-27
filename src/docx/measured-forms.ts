@@ -115,7 +115,8 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  const flowing=s.headerMode==='first'&&!s.footer&&!!inlineTankTotal(intent.document,table);
  let bottom=toTwips(s.page.margin.bottom);
  // The actual footer repeats, but the summary only occupies the final page.
- if((tail||inline)&&s.footer){
+ const bodyRules=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all';
+ if((tail||inline||bodyRules)&&s.footer){
   const footer=(id:string)=>Object.hasOwn(s.footer!.nodes,id);
   let y=page.heightPt;
   for(const b of last.borders??[])if(footer(b.nodeId))y=Math.min(y,b.y1Pt,b.y2Pt);
@@ -125,14 +126,14 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  }
  if(inline)end=page.heightPt-bottom/20;
  if(!Number.isFinite(end)||top>=end-4)return;
- const moving=inline||flowing||!!tail;
+ const moving=inline||flowing||!!tail||!!bodyRules;
  const reserved=Math.ceil((page.heightPt-end+2)*20);
  // Reserve the closing height in the flow instead of on every page.
  // Word moves this single exact-height paragraph intact on row edits.
  const closingLine=moving&&!inline?Math.max(20,reserved-bottom+20):20;
  // A native row stops at its content. Use the full-height strokes already
  // measured by Core, anchored to the repeating column headings.
- const dividers=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all'?
+ const dividers=bodyRules?
   (page.borders??[]).filter(b=>b.nodeId===table.id&&b.x1Pt===b.x2Pt&&Math.abs(b.y1Pt-top)<.01&&
     Math.abs(b.y2Pt-(page.heightPt-bottom/20))<.1):[];
  dividers.sort((a,b)=>a.x1Pt-b.x1Pt);

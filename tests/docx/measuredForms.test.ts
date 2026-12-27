@@ -126,6 +126,10 @@ it('anchors the closing-only page after the item table but preserves a real cont
    expect(cell).toContain('anchorx="text"');
   }
   expect(content).toContain('<w:w w:val="98"/>');
+  const single=formSections(intent,{images:[],draw:{pages:[{...pages[0],commands:pages[1]!.commands}]}} as any);
+  const singleZip=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:single.built.sections})));
+  await single.apply(singleZip);
+  expect((await singleZip.file('word/document.xml')!.async('string')).match(/height:148pt/g)).toHaveLength(2);
   pages[1]!.commands.push(run);
   expect(render().built.sections).toHaveLength(3);
 
