@@ -19,8 +19,7 @@ export function buildBand(intent: ExportIntent, band: any, scope: string, page: 
     bandCellOffsets?: boolean;
     firstTableCellRun?: (topTwips:number)=>Run;
 } = {}) {
-    if (band.sizing?.mode === 'content' && (band.sizing.minHeight !== undefined || band.sizing.maxHeight !== undefined))
-        fail('DOCX_CAPABILITY_UNSUPPORTED', scope + '.sizing', 'Min/max band fit awaits Word acceptance');
+    const bounds = band.sizing?.mode === 'content' ? band.sizing : undefined;
     const physicalWidth = paperSizePt(page)[0], left = band.placement ? toPoints(band.placement.left) : toPoints(page.margin.left), right = band.placement ? toPoints(band.placement.right) : toPoints(page.margin.right), width = physicalWidth - left - right;
     let imageReferences = 0;
     const quantization: any[] = [];
@@ -119,6 +118,19 @@ export function buildBand(intent: ExportIntent, band: any, scope: string, page: 
         built.children = [wrapper, structuralParagraph()];
         built.height += 1;
         built.overhead += 1;
+    }
+    if (bounds?.minHeight || bounds?.maxHeight) {
+        const minimum = bounds.minHeight ? toPoints(bounds.minHeight) : 0;
+        const maximum = bounds.maxHeight ? toPoints(bounds.maxHeight) : Infinity;
+        const contentHeight = built.height - built.overhead;
+        if (contentHeight > maximum + 1e-6)
+            fail('DOCX_GEOMETRY_UNREPRESENTABLE', scope + '.sizing.maxHeight', 'Page band exceeds configured height');
+        // Keep native text editable. Fill only the unused space below the content.
+        const slack = Math.max(0, Math.ceil((minimum - contentHeight) * 20 - 1e-6));
+        if (slack) {
+            built.children.push(new Paragraph({run:{size:2,sizeComplexScript:2},spacing:{before:0,after:0,line:slack,lineRule:LineRuleType.EXACT}}));
+            built.height += slack / 20;
+        }
     }
     if (band.sizing?.mode === 'fixed') {
         const sourceHeightPt = toPoints(band.sizing.height), structuralOverheadPt = built.overhead, contentBoundPt = built.height - structuralOverheadPt;

@@ -14,6 +14,8 @@ function fixture():any {
 it('keeps ordinary tables and unsupported anchors on the native path',()=>{
   const d=fixture();
   expect(isMeasuredForm(d)).toBe(true);
+  d.sections[0].header.rootIds.push('a');
+  expect(isMeasuredForm(d)).toBe(true);
   delete d.sections[0].header.sizing.minHeight;
   expect(isMeasuredForm(d)).toBe(false);
   const linked=fixture();

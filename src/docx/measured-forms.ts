@@ -1,3 +1,4 @@
+import {LayoutError} from '../layout/textFlow.js';
 import {bandVisibility} from '../template/pageBands.js';
 import {prepareReadingMeasurements} from './reading-measurements.js';
 import {inlineTankTotal,packageFields,pagePieces,type Piece} from './form-fields.js';
@@ -25,8 +26,10 @@ export function isMeasuredForm(d:ResolvedDocument){
  return !!d.sections?.length&&d.sections.every(s=>{
   const b=s.header;
   if(hasNodeRules(s))return true;
-  return b?.sizing?.mode==='content'&&b.sizing.minHeight&&b.rootIds.length&&
-    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&(s.endingArea?.rootIds.length||s.footer?.finalImageIds?.length||s.footer&&s.rootIds.length===1&&s.footerMode==='all'&&
+  // A form can have free text beside its header grid and optional height bounds.
+  return b&&((b.sizing?.mode==='content'&&(b.sizing.minHeight||b.sizing.maxHeight))||s.footer?.finalImageIds?.length)&&
+    b.rootIds.some(id=>b.nodes[id]?.type==='table')&&
+    b.rootIds.every(id=>b.nodes[id]?.type==='table'||b.nodes[id]?.type==='text-block')&&(s.endingArea?.rootIds.length||s.footer?.finalImageIds?.length||s.footer&&s.rootIds.length===1&&s.footerMode==='all'&&
       d.nodes[s.rootIds[0]!]?.type==='table'&&inlineTankTotal(d,d.nodes[s.rootIds[0]!] as Parameters<typeof inlineTankTotal>[1]))&&
     s.rootIds.every(id=>d.nodes[id]?.type==='table');
  })&&Object.values(d.nodes).every(n=>n.type!=='text-block'||!n.props.toc&&!n.props.anchorId&&
@@ -45,6 +48,10 @@ export async function measureForm(intent:ExportIntent,source:ResolvedDocument,im
   if(Object.values(intent.document.nodes).some(n=>n.type==='table'&&n.rowGroups?.some(g=>g.keepStart&&g.prefixRowIds.length)))
    await prepareReadingMeasurements(intent,runtime,signal);
   forms.set(intent,{draw,images});
+ }catch(error){
+  if(error instanceof LayoutError&&error.message==='Page band exceeds configured height')
+   fail('DOCX_GEOMETRY_UNREPRESENTABLE',error.path??'sections',error.message);
+  throw error;
  }finally{runtime.dispose();await session.close();}
 }
 export function measuredForm(intent:ExportIntent){return forms.get(intent);}

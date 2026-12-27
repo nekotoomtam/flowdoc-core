@@ -28,3 +28,14 @@ it('retains an image at its declared height and accounts for native wrapper over
  const r=await e.value.generateDocxTo(d.value,imageProvider().provider,sink.output);expect(r.ok,JSON.stringify(r)).toBe(true);if(!r.ok)return;
  expect(r.value.adaptations).toEqual(expect.arrayContaining([expect.objectContaining({kind:'fixed-band-native-reservation',sourceHeightPt:30,contentBoundPt:30,structuralOverheadPt:2,nativeReservedHeightPt:32})]));
 });
+it.each([120,28])('enforces content limits without clipping, height=%s',async height=>{
+ const t=bandTemplate();t.sections=[t.sections[0]];t.areaFormats={};delete t.sections[0].footer;
+ t.sections[0].header.sizing={mode:'content',minHeight:{unit:'pt',value:28},maxHeight:{unit:'pt',value:height}};
+ const v=api.validateTemplate(t);if(!v.ok)throw Error(JSON.stringify(v));
+ const p=api.prepareGeneration(v.value,{docKey:t.docKey,data:{projectName:'BODY'},sections:defaultUses(t).map((u:any)=>u.sectionKey==='intro'?{...u,header:{projectName:'HEADER\nSECOND\nTHIRD'}}:u)});if(!p.ok)throw Error(JSON.stringify(p));
+ const d=api.composeDocument(v.value,p.value);if(!d.ok)throw Error(JSON.stringify(d));const before=JSON.stringify(d.value);
+ const e=await api.createDocxEngine(fonts());if(!e.ok)throw Error(JSON.stringify(e));const sink=staged(),r=await e.value.generateDocxTo(d.value,noImages,sink.output);
+ expect(r.ok,JSON.stringify(r)).toBe(height===120);
+ if(!r.ok)expect(sink.chunks).toEqual([]);
+ expect(JSON.stringify(d.value)).toBe(before);
+});
