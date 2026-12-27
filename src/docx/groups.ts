@@ -160,7 +160,12 @@ export function deriveReadingPlan(intent: ExportIntent): Result<ReadingPlan> {
                     required(plan.keptRows[t.nodeId],'group.keptRows').push(g.rowIds.at(-1));
                 if (!g.keepStart || !g.prefixRowIds.length)
                     continue;
-                if (g.empty || g.prefixRowIds.length > 2)
+                // An explicit blank fallback is still a physical row. Measure and
+                // keep it with its prefix under the same page budget as a member.
+                const blankFallback = g.empty && !g.groupLabel && !g.summaryRowId &&
+                    first === g.rowIds.length - 1 && nodes[g.firstMemberRowId].cellIds.every((id:string) =>
+                        !nodes[id].childIds.length && (nodes[id].props.rowSpan ?? 1) === 1);
+                if ((g.empty && !blankFallback) || g.prefixRowIds.length > 2)
                     unsupported(n.id, 'Required row start exceeds bounded prefix envelope');
                 const start = n.rowIds.indexOf(g.prefixRowIds[0]), end = n.rowIds.indexOf(g.firstMemberRowId);
                 for (const [origin, rid] of n.rowIds.entries())
