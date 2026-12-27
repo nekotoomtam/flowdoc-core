@@ -1,3 +1,4 @@
+import {bandVisibility} from '../template/pageBands.js';
 import {prepareReadingMeasurements} from './reading-measurements.js';
 import {inlineTankTotal,packageFields,pagePieces,type Piece} from './form-fields.js';
 import {buildTable} from './tables.js';
@@ -17,11 +18,16 @@ const forms=new WeakMap<ExportIntent,Measured>();
 // Dense, positioned forms can exceed Word's native column limit and have
 // sub-point rows. Measure them before Word font/column rounding, preserving
 // the same band limits, first/continuation rules and final area as PDF.
+export function hasNodeRules(s:NonNullable<ResolvedDocument['sections']>[number]){
+ return [s.header,s.footer].some(b=>b?.firstNodeIds?.length||b?.lastNodeIds?.length);
+}
 export function isMeasuredForm(d:ResolvedDocument){
  return !!d.sections?.length&&d.sections.every(s=>{
   const b=s.header;
+  if(hasNodeRules(s))return true;
   return b?.sizing?.mode==='content'&&b.sizing.minHeight&&b.rootIds.length&&
-    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&(s.endingArea?.rootIds.length||s.footer?.finalImageIds?.length)&&
+    b.rootIds.every(id=>b.nodes[id]?.type==='table')&&(s.endingArea?.rootIds.length||s.footer?.finalImageIds?.length||s.footer&&s.rootIds.length===1&&s.footerMode==='all'&&
+      d.nodes[s.rootIds[0]!]?.type==='table'&&inlineTankTotal(d,d.nodes[s.rootIds[0]!] as Parameters<typeof inlineTankTotal>[1]))&&
     s.rootIds.every(id=>d.nodes[id]?.type==='table');
  })&&Object.values(d.nodes).every(n=>n.type!=='text-block'||!n.props.toc&&!n.props.anchorId&&
    n.children.every(c=>c.type==='text'||c.type==='line-break'||c.type==='system-page-field'));
@@ -53,7 +59,7 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  // Some forms close inside the item grid. Only accept a single verified
  // grid with a repeated footer and a final signature, never unrelated roots.
  const inline=!s.endingArea&&s.rootIds.length===1&&s.headerMode==='all'&&s.footerMode==='all'&&
-  !!s.footer?.finalImageIds?.length;
+  !!s.footer;
  if(!inline&&s.endingArea?.rootStartIndex!==1)return;
  const pages=draw.pages.filter(x=>x.sectionId===s.sectionId);
  if(pages[0]!==page)return;
@@ -235,15 +241,18 @@ export function formSections(intent:ExportIntent,form:Measured){
    }
    tableScales.push(scales);
   }
-  function part(kind:'header'|'footer'|'body'){
+  const visibility=[bandVisibility(source.header),bandVisibility(source.footer)];
+  const separateFirst=!!native&&visibility.some(rule=>rule.first.size);
+  function part(kind:'header'|'footer'|'body',continuation=false){
    const layer=native?.tail&&(kind==='body'||kind==='footer'&&source!.footerMode==='continuation')?native.tail:page;
    // Native Word repeats the footer. Anchor signed images to the final
    // paragraph at their measured page coordinates instead.
-   const owns=(id:string)=>native&&source!.footer?.finalImageIds?.includes(id)?kind==='body':
+   const owns=(id:string)=>continuation&&visibility.some(rule=>rule.first.has(id))?false:
+     native&&(source!.footer?.finalImageIds?.includes(id)||visibility.some(rule=>rule.last.has(id)))?kind==='body':
      native&&source!.bodySideBorders&&id===page.sectionId?kind==='header':
-     kind==='header'?Object.hasOwn(source!.header!.nodes,id):
+     kind==='header'?Object.hasOwn(source!.header?.nodes??{},id):
      kind==='footer'?Object.hasOwn(source!.footer?.nodes??{},id):
-     !native?.ids.has(id)&&!Object.hasOwn(source!.header!.nodes,id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
+     !native?.ids.has(id)&&!Object.hasOwn(source!.header?.nodes??{},id)&&!Object.hasOwn(source!.footer?.nodes??{},id);
    const shapes:string[]=[],pictures:ImageRun[]=[];
    const style=(x:number,y:number,w:number,h:number,z:number)=>
     `position:absolute;margin-left:${pt(x)};margin-top:${pt(y)};width:${pt(w)};height:${pt(h)};z-index:${z};mso-position-horizontal:absolute;mso-position-horizontal-relative:page;mso-position-vertical:absolute;mso-position-vertical-relative:page`;
@@ -288,7 +297,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     const top=line*.8-run.baselineOffsetPt;
 
     const emphasis=(font.weight>=600&&!font.nativeFamily?'<w:b/><w:bCs/>':'')+(font.style==='italic'?'<w:i/><w:iCs/>':'');
-    const block=source!.header!.nodes[run.nodeId]??source!.footer?.nodes[run.nodeId]??intent.document.nodes[run.nodeId];
+    const block=source!.header?.nodes[run.nodeId]??source!.footer?.nodes[run.nodeId]??intent.document.nodes[run.nodeId];
     const value=kind==='body'&&block?.type==='text-block'&&block.children.length===1&&block.children[0]?.type==='text'
       ?block.children[0].text:undefined;
     const total=value?totals?.get(value):undefined;
@@ -342,9 +351,9 @@ export function formSections(intent:ExportIntent,form:Measured){
   const blank=()=>new Paragraph('');
   const footer=new Footer({children:[part('footer')]});
   const lead=native?.spacer?[new Paragraph({spacing:{before:0,after:0,line:native.spacer,lineRule:LineRuleType.EXACT}})]:[];
-  sections.push({properties:{...(first?{titlePage:true}:{}),page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},
-    headers:first?{first:header,default:new Header({children:[blank()]})}:{default:header},
-    footers:first?{first:new Footer({children:[blank()]}),default:footer}:{default:footer},
+  sections.push({properties:{...(first||separateFirst?{titlePage:true}:{}),page:{size,margin,...(source.numbering?.mode==='restart'?{pageNumbers:{start:source.numbering.startAt??1}}:{})}},
+    headers:separateFirst?{first:header,default:new Header({children:[part('header',true)]})}:first?{first:header,default:new Header({children:[blank()]})}:{default:header},
+    footers:separateFirst?{first:footer,default:new Footer({children:[part('footer',true)]})}:first?{first:new Footer({children:[blank()]}),default:footer}:{default:footer},
     children:[...lead,...(native?[native.table]:[]),part('body')]});
   receipts.push({sectionId:page.sectionId,header:{quantization:[{kind:'measured-form-page',page:sections.length,policy:'positioned-editable-text',wordVerified:false}]},
    footer:{quantization:[]},tableSpaces:native?[native.receipt.spacePolicy]:[],sourceMarginTwips:margin,reservedMarginTwips:margin});

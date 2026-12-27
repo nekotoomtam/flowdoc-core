@@ -1,4 +1,4 @@
-import {isMeasuredForm,measureForm} from './measured-forms.js';
+import {hasNodeRules,isMeasuredForm,measureForm} from './measured-forms.js';
 import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { ExportResources } from '../runtime/exportResources.js';
@@ -150,8 +150,8 @@ export async function createDocxEngine(input: DocxResources): Promise<Result<Doc
                     // Quantize only the renderer-owned snapshot. Measurement and
                     // emitted glyphs must use the same native half-point size.
                     const form=!imageOmissions.size&&isMeasuredForm(pinned)&&resources.shaperPath&&resources.segmenterPath?snapshotDocxDocument(pinned):undefined;
-                    if(!form&&pinned.sections?.some(s=>s.footer?.finalImageIds?.length))
-                        fail('DOCX_INPUT_INVALID','sections','Final footer images require measured form export');
+                    if(!form&&pinned.sections?.some(s=>s.footer?.finalImageIds?.length||hasNodeRules(s)))
+                        fail('DOCX_INPUT_INVALID','sections','Conditional band nodes require measured form export');
                     const sizeAdaptations = [];
                     for (const [styleId, style] of Object.entries(pinned.styles)) {
                         const sourcePt = style.fontSize.value;

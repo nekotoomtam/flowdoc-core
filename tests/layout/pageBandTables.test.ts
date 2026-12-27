@@ -275,3 +275,20 @@ it('reserves footer cells but only paints the signed image on the final page of 
  expect(pages.flatMap(p=>p.images??[])).toHaveLength(2);
  pages.forEach((p,i)=>expect(p.images?.length??0).toBe(pages[i+1]?.sectionId===p.sectionId?0:1));
 });
+
+it('keeps the band grid but shows nested text only on the selected page',async()=>{
+ const t=fixture(),s=t.sections[0];
+ Object.assign(s.footer,{lastNodeIds:['label']});
+ Object.assign(s.header,{firstNodeIds:['label']});
+ const validated=take(validateTemplate(t));
+ const doc=take(composeDocument(validated,take(prepareGeneration(validated,{
+  docKey:t.docKey,sections:[{sectionKey:'A',instanceKey:'bill',data:{name:'TEST'}}]}))));
+ const {pages}=await documentFlow(doc,fakeRuntime);
+ expect(pages.length).toBeGreaterThan(1);
+ for(const [i,p] of pages.entries()){
+  for(const [part,visible] of [['header',i===0],['footer',i===pages.length-1]] as const)
+   expect(p.commands.some(run=>run.nodeId.endsWith('band-'+part+'~label'))).toBe(visible);
+ }
+ Object.assign(s.footer,{firstNodeIds:['label']});
+ expect(validateTemplate(t).ok).toBe(false);
+});

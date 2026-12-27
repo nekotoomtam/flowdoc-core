@@ -8,7 +8,7 @@ import {hasBandTables} from '../template/pageBands.js';
 import { measureRule } from './line.js';
 import type { PageFieldSlot } from '../pdf/drawContract.js';
 import { assignSystemPageNumbers } from './systemPageCounting.js';
-import { continuationBand } from '../template/pageBands.js';
+import { bandVisibility, continuationBand } from '../template/pageBands.js';
 import { measurePageBand, selectPageBands, type MeasuredBand } from './pageBands.js';
 import type { BandMode } from '../template/types.js';
 import { measureFixedTextBlock } from './fixedTextBlock.js';
@@ -103,9 +103,10 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
     };
     // Reserve the same footer geometry throughout. Paint deferred images only
     // once the last page in this section is known, including streamed layout.
-    const finalImages:DrawImage[]=[];
+    let visibility={header:bandVisibility(),footer:bandVisibility()};
+    const finalPaint:(()=>void)[]=[];
     const nextPage = () => {
-        finalImages.length=0;
+        finalPaint.length=0;
         bounds?.signal?.throwIfAborted();
         if(bounds&&pages.length>=bounds.maxPages)throw new LayoutError(activeNode,'Page limit exceeded',sectionId);
         if(fixed)throw new FormatStop('height-limit',[pending(activeNode,'node',{nodeType:d.nodes[activeNode]?.type??'table'})]);
@@ -135,29 +136,34 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         for (const [kind, m, at] of [['header', g.h, g.hy], ['footer', g.f, g.fy]] as const) {
             if (!m)
                 continue;
+            const rule=visibility[kind];
+            const paint=(id:string,emit:()=>void)=>{
+                if(rule.first.has(id)&&current.sectionPageIndex!==0)return;
+                if(rule.last.has(id)||kind==='footer'&&activeBands.footer?.finalImageIds?.includes(id))finalPaint.push(emit);
+                else emit();
+            };
             if(m.fills.length){
                 current.fills??=[];
-                for(const f of m.fills)current.fills.push({...f,xPt:bandRegion(kind).left+f.xPt,yPt:at+f.yPt});
+                for(const f of m.fills)paint(f.nodeId,()=>current.fills!.push({...f,xPt:bandRegion(kind).left+f.xPt,yPt:at+f.yPt}));
             }
             if (m.borders.length) {
                 current.borders ??= [];
                 for (const b of m.borders)
-                    current.borders.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt });
+                    paint(b.nodeId,()=>current.borders!.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt }));
             }
             for (const run of m.commands)
                 if (!hideNumbers || !m.numberBlocks.has(run.nodeId))
-                    current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } });
+                    paint(run.nodeId,()=>current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } }));
             if (!hideNumbers)
                 for (const slot of m.pageFields)
-                    pageFieldSlots.push({ ...slot, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + slot.xPt, yPt: at + slot.yPt });
+                    paint(slot.nodeId,()=>pageFieldSlots.push({ ...slot, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + slot.xPt, yPt: at + slot.yPt }));
             if (!hideNumbers)
                 for (const t of m.pageTexts)
-                    pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt });
+                    paint(t.node.id,()=>pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt }));
             if (m.images.length) {
                 for (const image of m.images) {
                     const placed={ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt };
-                    if(kind==='footer'&&activeBands.footer?.finalImageIds?.includes(image.nodeId))finalImages.push(placed);
-                    else addImage(placed);
+                    paint(image.nodeId,()=>addImage(placed));
                 }
             }
         }
@@ -267,6 +273,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         bands = {};
         continuationBands = {};
         activeBands = section;
+        visibility={header:bandVisibility(section.header),footer:bandVisibility(section.footer)};
         bodySideBorders=section.bodySideBorders===true;
         const ruleTable=columnRuleTable(section,d);
         columnRules=undefined;
@@ -508,7 +515,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }
             position+=f.rootIds.length;
         }
-        for(const image of finalImages)addImage(image);
+        for(const emit of finalPaint)emit();
         bounds?.onSectionEnd?.({y,top,bottom});
     }
     if(!pages.length)throw new LayoutError(d.rootIds[0]??'document','No layout content in document');

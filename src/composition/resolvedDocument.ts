@@ -49,4 +49,4 @@ export interface ResolvedDocument {
 }
 export function toPt(length:Length):number {return length.unit==='mm'?length.value*72/25.4:length.value;}
 
-export interface ResolvedBand {firstPageOnly?:string[];finalImageIds?:string[];placement?:import("../template/types.js").BandPlacement;rootIds:string[];nodes:Record<string,LineBlock|TextBlock|ImageBlock|Table|TableRow|TableCell|FrameBlock|import('../template/types.js').BandColumns>;sourceMap:Record<string,SourceEntry>;baseTextStyleId:string;sizing?:import('../template/types.js').BandSizing;gap?:Length}
+export interface ResolvedBand {firstPageOnly?:string[];finalImageIds?:string[];firstNodeIds?:string[];lastNodeIds?:string[];placement?:import("../template/types.js").BandPlacement;rootIds:string[];nodes:Record<string,LineBlock|TextBlock|ImageBlock|Table|TableRow|TableCell|FrameBlock|import('../template/types.js').BandColumns>;sourceMap:Record<string,SourceEntry>;baseTextStyleId:string;sizing?:import('../template/types.js').BandSizing;gap?:Length}
