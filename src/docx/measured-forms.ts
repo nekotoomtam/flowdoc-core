@@ -49,11 +49,19 @@ const pt=(v:number)=>Number(v.toFixed(3))+'pt';
 // to the paragraph after the table, so it travels to the final page.
 function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pages'][number]){
  const s=intent.document.sections?.find(x=>x.sectionId===page.sectionId);
- if(!s||s.endingArea?.rootStartIndex!==1)return;
+ if(!s)return;
+ // Some forms close inside the item grid. Only accept a single verified
+ // grid with a repeated footer and a final signature, never unrelated roots.
+ const inline=!s.endingArea&&s.rootIds.length===1&&s.headerMode==='all'&&s.footerMode==='all'&&
+  !!s.footer?.finalImageIds?.length;
+ if(!inline&&s.endingArea?.rootStartIndex!==1)return;
  const pages=draw.pages.filter(x=>x.sectionId===s.sectionId);
  if(pages[0]!==page)return;
  const nodes=intent.document.nodes,table=nodes[s.rootIds[0]!];
  if(table?.type!=='table'||table.columns.length>63||!table.rowIds.length)return;
+ const summary=inline?inlineTankTotal(intent.document,table):undefined;
+ if(inline&&(!summary||!table.props.repeatHeaderRows||!table.props.headerRowCount||
+    summary.row<=table.props.headerRowCount||intent.document.sourceMap[table.rowIds[summary.row-1]!]?.itemIndex===undefined))return;
  const ids=new Set([table.id]);
  for(const id of table.rowIds){
   const row=nodes[id];
@@ -97,11 +105,11 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  for(const b of last.borders??[])if(closing(b.nodeId))end=Math.min(end,b.y1Pt,b.y2Pt);
  for(const r of last.commands)if(closing(r.nodeId))end=Math.min(end,r.bounds.yPt);
  for(const r of [...last.images??[],...last.fills??[]])if(closing(r.nodeId))end=Math.min(end,r.yPt);
- if(!Number.isFinite(end)||top>=end-4||!table.props.borders?.top)return;
+ if(!table.props.borders?.top)return;
  const flowing=s.headerMode==='first'&&!s.footer&&!!inlineTankTotal(intent.document,table);
  let bottom=toTwips(s.page.margin.bottom);
  // The actual footer repeats, but the summary only occupies the final page.
- if(tail&&s.footer){
+ if((tail||inline)&&s.footer){
   const footer=(id:string)=>Object.hasOwn(s.footer!.nodes,id);
   let y=page.heightPt;
   for(const b of last.borders??[])if(footer(b.nodeId))y=Math.min(y,b.y1Pt,b.y2Pt);
@@ -109,11 +117,13 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
   for(const r of [...last.images??[],...last.fills??[]])if(footer(r.nodeId))y=Math.min(y,r.yPt);
   bottom=Math.max(bottom,Math.ceil((page.heightPt-y)*20));
  }
- const moving=flowing||!!tail;
+ if(inline)end=page.heightPt-bottom/20;
+ if(!Number.isFinite(end)||top>=end-4)return;
+ const moving=inline||flowing||!!tail;
  const reserved=Math.ceil((page.heightPt-end+2)*20);
  // Reserve the closing height in the flow instead of on every page.
  // Word moves this single exact-height paragraph intact on row edits.
- const closingLine=moving?Math.max(20,reserved-bottom+20):20;
+ const closingLine=moving&&!inline?Math.max(20,reserved-bottom+20):20;
  // A native row stops at its content. Use the full-height strokes already
  // measured by Core, anchored to the repeating column headings.
  const dividers=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all'?
@@ -130,7 +140,7 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  // height inside the last unsplittable row and keep only the anchor outside.
  const closingInset=dividers.length?closingLine-20:0;
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  !!tail&&!!s.footer&&!closingInset,dividers.length>0,closingInset);
+  (inline||!!tail&&!!s.footer)&&!closingInset,dividers.length>0,closingInset,summary?.row);
  if(!result.ok)return;
  return {grid:table,dividers,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine:closingLine-closingInset,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};

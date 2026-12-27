@@ -112,7 +112,7 @@ it('anchors the closing-only page after the item table but preserves a real cont
   for(const x of [138,248])pages[0]!.borders!.push({...edge,x1Pt:x,x2Pt:x,y1Pt:347,y2Pt:495});
   pages[1]!.commands.push({...run,nodeId:'c01t',text:'3',fontSizePt:9.8});
   const repeated=render();
-  expect(spy.mock.calls.at(-1)?.slice(7)).toEqual([false,true,40]);
+  expect(spy.mock.calls.at(-1)?.slice(7,10)).toEqual([false,true,40]);
   const archive=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:repeated.built.sections})));
   await repeated.apply(archive);
   const headers=await Promise.all(archive.file(/^word\/header\d+\.xml$/).map(f=>f.async('string')));
@@ -127,6 +127,20 @@ it('anchors the closing-only page after the item table but preserves a real cont
   }
   expect(content).toContain('<w:w w:val="98"/>');
   pages[1]!.commands.push(run);
+  expect(render().built.sections).toHaveLength(3);
+
+  // A signed form may have the closing text inside its table instead.
+  delete s.endingArea;
+  s.footer.finalImageIds=['signed'];
+  s.footer.nodes.signed={type:'image'};
+  d.nodes.body.props.extendVerticalBordersToBodyEnd=false;
+  d.nodes.head={type:'table-row',cellIds:[]};
+  d.nodes.body.rowIds.unshift('head');
+  pages[1]!.commands.pop();
+  pages[2]!.commands[0]={...run,nodeId:'c10t',text:summary};
+  expect(render().built.sections).toHaveLength(1);
+  expect(spy.mock.calls.at(-1)?.at(-1)).toBe(2);
+  d.nodes.c10t.children[0].text='unverified';
   expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}
 });

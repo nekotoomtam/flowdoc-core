@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,closingInset=0): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,closingInset=0,inlineTotalRow?:number): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -156,7 +156,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         }
         // In a measured, open grouped grid the source header padding
         // already includes the two strokes Word adds outside the text.
-        if(cellOffsets&&!inBand&&!pageDividers&&n.rowGroups?.length&&n.props.headerRowCount===1&&
+        if(cellOffsets&&!inBand&&!pageDividers&&(n.rowGroups?.length||inlineTotalRow!==undefined)&&n.props.headerRowCount===1&&
            n.props.repeatHeaderRows&&n.props.borderStyle==='none'&&n.props.borders?.top?.width&&n.props.borders.headerBottom?.width){
             const heading=new Set(nodes[n.rowIds[0]].cellIds);
             for(const cell of spacePolicy.cells)if(heading.has(cell.nodeId)){
@@ -180,6 +180,11 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const plan=inBand?undefined:take(deriveReadingPlan(intent));
         const keptRowIds=[...new Set<string>(plan?.keptRows[nodeId]??[])];
         if(keepLastWithClosing&&!keptRowIds.includes(n.rowIds.at(-1)))keptRowIds.push(n.rowIds.at(-1));
+        if(inlineTotalRow!==undefined){
+            // Keep the total and following notes with the final item and
+            // the paragraph carrying the signed image.
+            for(const rid of n.rowIds.slice(inlineTotalRow-1))if(!keptRowIds.includes(rid))keptRowIds.push(rid);
+        }
         const hasVerticalMerge=mapped.cells.some(cell=>(nodes[cell.nodeId].props.rowSpan??1)>1);
         const isEndingArea=intent.document.sections?.some(s=>s.endingArea?.rootIds.includes(nodeId));
         for(const rid of n.rowIds){
