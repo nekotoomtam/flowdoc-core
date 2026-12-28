@@ -188,18 +188,40 @@ function appendText(content, page, command, usages, resolvedRuns) {
         throw new Error(`unresolved glyph run: ${command.id}`);
     if (glyphs.some((glyph) => glyph.unicode.length === 0)) {
         const textArray = [];
+        // Some readers repeat the suffix of ActualText when sara am is
+        // drawn by multiple glyphs. End the span at the cluster boundary
+        // without resetting the PDF text cursor or the kerning adjustment.
+        const splitAm = command.text.includes("ำ") && glyphs.map(g => g.unicode).join("") === command.text;
         let currentOffset = 0;
+        let logicalText = "";
+        const spans = [];
         glyphs.forEach((glyph, glyphIndex) => {
             const measured = command.glyphs[glyphIndex];
             if (measured.offsetYPt !== 0)
                 return;
+            if (splitAm && glyph.unicode && logicalText.endsWith("ำ")) {
+                spans.push([logicalText, textArray.join(" ")]);
+                logicalText = "";
+                textArray.length = 0;
+            }
+            logicalText += glyph.unicode;
             const adjustment = -(glyph.offsetX - currentOffset);
             if (adjustment !== 0)
                 textArray.push(formatNumber(adjustment));
             textArray.push(`<${glyph.cid.toString(16).padStart(4, "0").toUpperCase()}>`);
             currentOffset = glyph.offsetX;
         });
-        content.push(`/Span << /ActualText <${actualTextHex(command.text)}> >> BDC`, "BT", `/${usage.pdfResourceName} ${formatNumber(command.fontSizePt)} Tf`, `${colorOperands(command.color)} rg`, `1 0 0 1 ${formatNumber(command.bounds.xPt)} ${formatNumber(page.heightPt - command.bounds.yPt - command.baselineOffsetPt)} Tm`, `[${textArray.join(" ")}] TJ`, "ET");
+        spans.push([splitAm ? logicalText : command.text, textArray.join(" ")]);
+        const divided = spans.length > 1;
+        if (divided) content.push("BT");
+        for (const [index, [text, operators]] of spans.entries()) {
+            content.push(`/Span << /ActualText <${actualTextHex(text)}> >> BDC`);
+            if (!index) content.push(...(divided ? [] : ["BT"]), `/${usage.pdfResourceName} ${formatNumber(command.fontSizePt)} Tf`, `${colorOperands(command.color)} rg`, `1 0 0 1 ${formatNumber(command.bounds.xPt)} ${formatNumber(page.heightPt - command.bounds.yPt - command.baselineOffsetPt)} Tm`);
+            content.push(`[${operators}] TJ`);
+            if (divided) content.push("EMC");
+        }
+        content.push("ET");
+        if (divided) content.push("/Span << /ActualText <> >> BDC");
         const overlayOperators = [];
         let cursorXPt = 0;
         glyphs.forEach((glyph, glyphIndex) => {

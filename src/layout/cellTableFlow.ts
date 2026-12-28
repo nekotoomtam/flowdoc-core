@@ -1,3 +1,4 @@
+import {rowsForItems} from '../composition/tableSuffix.js';
 import type {TableCut,RowShift} from './browserLayoutCache.js';
 import {resolveTableGrid} from '../composition/tableGrid.js';
 import type {GridCell} from '../composition/tableGrid.js';
@@ -29,6 +30,8 @@ export interface RowSource {
  exhausted:()=>never;
 }
 export interface CellTablePageSink {
+ minPreviousRows?:number;
+ endingHeight?():Promise<number>;
  source?:RowSource;
  pauseAfterPage?:(measuredRows:number,retainedRows:number)=>Promise<void>;
  pass?:TablePass;reusePage?(page:number,tail:boolean):boolean;
@@ -79,7 +82,7 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
  };
  // A suspended pass owns this solver, including line carries and drawing
  // order. Only independent text rows can discard finished measurements.
- const pause=grid&&s.pauseAfterPage&&!pass&&!s.bounded&&!runtime.browserCache&&!runtime.spacingProbe&&
+ const pause=!s.minPreviousRows&&grid&&s.pauseAfterPage&&!pass&&!s.bounded&&!runtime.browserCache&&!runtime.spacingProbe&&
   !t.props.headerRowCount&&!t.rowGroups?.length&&(s.source||t.rowIds.length>=100)&&grid.cells.every(c=>{
    const cell=d.nodes[c.id];
    if(c.rowSpan!==1||c.colSpan!==1||cell?.type!=='table-cell'||cell.childIds.length!==1)return false;
@@ -135,7 +138,7 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
  // Within a pass, geometry is reusable even when no browser plan survives it.
  const simpleRows=!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
   body.every(c=>c.rowSpan===1);
- const planCache=simpleRows?runtime.browserCache:undefined;
+ const planCache=simpleRows&&!s.minPreviousRows?runtime.browserCache:undefined;
  // The grid already visits rows in order. Within an unmerged row only
  // the maximum matters. Retain the full solver for non-independent rows.
  const independent=simpleRows&&body.every(c=>c.colSpan===1);
@@ -382,6 +385,24 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
   // A protected logical row may move, but a spanning cell is not an indivisible group.
   for(let i=independent?Math.max(0,pastRow(g.ys,cut)-1):0;i<through;i++){const r=d.nodes[rowIds[i]!];if(r?.type==='table-row'&&!r.props.allowBreak&&cut>g.ys[i]!+eps&&cut<g.ys[i+1]!-eps)cut=g.ys[i]!;}
 
+  // Keep the final protected member with its subtotal when a fresh page
+  // can fit both. A continued label may be taller than the original one.
+  if(!s.bounded)for(const {group,member,start} of starts){
+   if(!group.summaryRowId||!group.groupLabel)continue;
+   const summary=rowPositions.get(group.summaryRowId)!;
+   if(Math.abs(g.ys[summary]!-cut)>eps)continue;
+   const last=summary-1,carry=member===last?start:last;
+   const row=d.nodes[rowIds[last]!],total=d.nodes[group.summaryRowId];
+   if(g.ys[carry]!<=from+eps||row?.type!=='table-row'||row.props.allowBreak||
+      total?.type!=='table-row'||total.props.allowBreak)continue;
+   const label=labelsById.get(group.groupLabel.cellId)!;
+   const lines=member===last?label.label!.first:await label.label!.continuation();
+   const height=label.padding.top+label.padding.bottom+lines.reduce((h,l)=>h+l.heightPt,0);
+   const needed=g.ys[last]!-g.ys[carry]!+Math.max(height,g.heights[last]!)+g.heights[summary]!;
+   const available=(s.nextCapacity??(s.bottom-s.top))-(t.props.repeatHeaderRows?headerHeight:0);
+   if(needed<=available+eps)cut=g.ys[carry]!;
+   break;
+  }
   // Group boundaries are indexed once; use existing measured items, never re-wrap.
   for(const entry of starts){
    const start=g.ys[entry.start]!;
@@ -464,6 +485,58 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
      const earlier=base+remaining[carry]!.offset+c.padding.bottom;
      if(earlier>=from-eps&&earlier<cut-eps){cut=Math.max(from,earlier);paragraphCut=true;}
     }
+   }
+  }
+  // A natural cut can leave fewer than N rows on the final page even
+  // when the Area already fits there. Move the entire suffix in that case.
+  if(s.minPreviousRows&&!s.bounded&&rowIds.length){
+   const end=g.ys.at(-1)!;
+   const requested=Math.max(0,rowIds.length-s.minPreviousRows);
+   if(cut>g.ys[requested]!+eps){
+    const reserve=s.endingHeight?await s.endingHeight():0;
+    if(end-from+reserve>capacity+eps){
+     // A tall suffix may fit only one item. Try its complete group,
+     // including any following notes, before allowing an orphaned Area.
+     const one=s.endingHeight?rowsForItems(d,t.id,1):undefined;
+     const boundaries=new Map(starts.map(v=>[v.start,v.start+v.group.rowIds.length]));
+     for(let index of new Set([requested,...(one?[rowIds.length-one]:[])])){
+      for(let i=index-1;i>=0;i--){
+       if(cellsByRow.get(i)?.some(c=>i+c.rowSpan>index)||(boundaries.get(i)??0)>index)index=i;
+      }
+      const start=g.ys[index]!;
+      const nextHeader=t.props.repeatHeaderRows||start<=eps?headerHeight:0;
+      if(start<from-eps||nextHeader+end-start+reserve>(s.nextCapacity??0)+eps)continue;
+      if(start>from+eps)cut=Math.min(cut,start);
+      else if(s.y>s.top+eps){cut=from;}
+      break;
+     }
+    }
+   }
+  }
+  // Move a protected final group as a unit when a bottom area would
+  // otherwise be alone. Never cut a span, a group already in progress,
+  // or the only group on this page. Horizontal merges stay within a row.
+  const tail=starts.at(-1);
+  if(s.endingHeight&&tail&&!tail.relaxed&&!pause&&!pass&&!s.bounded&&headerCount&&t.props.repeatHeaderRows&&
+     tail.group.rowIds.at(-1)===rowIds.at(-1)&&!tail.group.groupLabel&&!tail.group.summaryRowId&&
+     cut>=g.ys.at(-1)!-eps&&g.ys[tail.start]!>from+eps){
+   const start=g.ys[tail.start]!;
+   if(tail.group.rowIds.every(id=>{const row=d.nodes[id];return row?.type==='table-row'&&!row.props.allowBreak;})&&
+      body.every(c=>c.row>=tail.start||c.row+c.rowSpan<=tail.start)&&
+      pending.some(l=>l.start>=start-eps)&&pending.some(l=>l.end<=start+eps)){
+    const reserve=await s.endingHeight();
+    if(cut-from+reserve>capacity+eps&&hh+cut-start+reserve<=(s.nextCapacity??0)+eps)cut=start;
+   }
+  }
+  // A complete, independent last row can travel with the closing area. Never
+  // move the only row left on this page or split a row to satisfy this preference.
+  if(s.endingHeight&&independent&&!pause&&!pass&&headerCount&&t.props.repeatHeaderRows&&
+     cut>=g.ys.at(-1)!-eps&&g.ys.at(-2)!>from+eps){
+   const last=d.nodes[rowIds.at(-1)!],start=g.ys.at(-2)!;
+   if(last?.type==='table-row'&&!last.props.allowBreak&&
+      pending.some(l=>l.start>=start-eps)&&pending.some(l=>l.end<=start+eps)){
+    const reserve=await s.endingHeight();
+    if(cut-from+reserve>capacity+eps&&hh+cut-start+reserve<=(s.nextCapacity??0)+eps)cut=start;
    }
   }
   const hasLine=pending.some(l=>l.start>=from-eps&&l.end<=cut+eps);

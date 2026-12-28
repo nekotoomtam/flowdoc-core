@@ -1,3 +1,4 @@
+import {validateResolvedDocument} from '../../src/composition/validateResolvedDocument.js';
 import {it,expect} from 'vitest';
 import {validateTemplate,prepareGeneration,composeDocument} from '../../src/index.js';
 import {cellTableFlow} from '../../src/layout/cellTableFlow.js';
@@ -157,4 +158,27 @@ it('keeps links and TOC destinations unique while repeating only group label tex
  expect(Object.keys(anchors)).toHaveLength(8);expect(r.contentsSlots).toHaveLength(8);
  await fillContentsNumbers(r,anchors,fakeRuntime,true);resolveLinkGeometry(d,r,anchors);
  expect(r.pages.flatMap(p=>p.annotations??[]).filter(a=>a.destination.type==='external')).toHaveLength(8);expect(d).toEqual(before);
+});
+
+it('carries the last protected member with its own subtotal without changing the group span',async()=>{
+ const members=Array.from({length:4},(_,i)=>({name:'M'+i,qty:i+1}));
+ const d=doc([{name:'G',members}],t=>{
+  const f=t.areaFormats.meeting,n=f.fragment.nodes,g=f.rowGroups[0];
+  f.inputSchema.fields.companies.items.fields.members.items.fields.qty={type:'number',required:true};
+  g.rowTemplateIds.push('after');
+  g.summary={rowTemplateId:'after',sumFields:['qty']};
+  n.member.props.allowBreak=n.after.props.allowBreak=false;
+  n.afterText.children=[{id:'afterLeaf',type:'field-ref',scope:'item',key:'qty'}];
+ });
+ const full=await run(d,1000);
+ const summary=full.pages[0].find((x:any)=>source(d,x)==='afterText');
+ const split=await run(d,summary.y+1);
+ expect(split.pages).toHaveLength(2);
+ expect(split.pages[1].filter((x:any)=>['memberText','afterText'].includes(source(d,x))).map((x:any)=>x.text)).toEqual(['M3','10']);
+ expect(memberTexts(d,split)).toEqual(['M0','M1','M2','M3']);
+ assertLabels(d,split);
+ const table=d.nodes[d.rootIds[0]],group=table.rowGroups[0];
+ expect(group.rowIds).not.toContain(group.summaryRowId);
+ group.summaryRowId=group.firstMemberRowId;
+ expect(validateResolvedDocument(d)).not.toHaveLength(0);
 });

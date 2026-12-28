@@ -1,3 +1,4 @@
+import {measuredForm,formSections} from './measured-forms.js';
 import {sourceGraph} from './fields.js';
 import { required } from './types.js';
 import {readingMeasurementReceipt} from './reading-measurements.js';
@@ -87,7 +88,8 @@ interface NativePackagePreparation {zip:any;originalBytes:Buffer;fontSignatureCh
 // Constructor graphs stop here; only ZIP bytes and plain receipt/ownership facts
 // cross into XML planning. The caller never retains native sections/footnotes.
 async function prepareNativePackage(intent:ExportIntent,options:WriteOptions):Promise<NativePackagePreparation>{
-        const built = buildSections(intent), images = Object.values(intent.document.nodes).filter((n: any) => n.type === 'image').length + built.imageReferences;
+        const measured=measuredForm(intent),form=measured?formSections(intent,measured):undefined;
+        const built=form?.built??buildSections(intent), images=(form?0:Object.values(intent.document.nodes).filter((n: any) => n.type === 'image').length)+built.imageReferences;
         if (images > (options.maxImageReferences ?? 10000))
             fail('DOCX_OUTPUT_BUDGET_EXCEEDED', 'resources.images', 'Package image reference budget exceeded');
         const fonts = embeddedFonts(intent), tocStyles = [...new Set((Object.values(intent.document.nodes) as any[]).filter(n => n.type === 'table-of-contents').map(n => n.props.textStyleId))];
@@ -102,6 +104,7 @@ async function prepareNativePackage(intent:ExportIntent,options:WriteOptions):Pr
         if (bytes.length > (options.maxOutputBytes ?? 32 * 1024 * 1024))
             fail('DOCX_OUTPUT_BUDGET_EXCEEDED', 'output', 'Buffered DOCX exceeds output byte budget');
         const zip = await JSZip.loadAsync(bytes);
+        if(form)await form.apply(zip);
         if(built.endingAreas.length)await finishEndingAreas(zip,built.endingAreas);
         const fontTable=zip.file('word/fontTable.xml');
         if(!fontTable)fail('DOCX_SERIALIZATION_FAILED','word/fontTable.xml','Missing embedded font table');
@@ -193,7 +196,7 @@ export async function writeDocx(intent: ExportIntent, sink: DocxSink, options: W
                 }
             }
         }
-        if(sourceSerialized||fontSignatureChanged||receiptFacts.endingAreas.length){
+        if(measuredForm(intent)||sourceSerialized||fontSignatureChanged||receiptFacts.endingAreas.length){
             bytes=await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'});
             cancelled(options);
             if(bytes.length>(options.maxOutputBytes??32*1024*1024))fail('DOCX_OUTPUT_BUDGET_EXCEEDED','output','Final DOCX exceeds output byte budget');

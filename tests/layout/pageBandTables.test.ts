@@ -255,3 +255,40 @@ it('outlines band-cell text and places selected footer roots on each Section fir
  expect(footers).toHaveLength(4);
  expect(footers.filter(xml=>xml.includes('>SAY </w:t>'))).toHaveLength(2);
 });
+
+it('reserves footer cells but only paints the signed image on the final page of each section',async()=>{
+ const t=fixture(),s=t.sections[0],f=s.footer;
+ t.globalSchema.fields.photo={type:'image',default:'11111111-1111-4111-8111-111111111111'};
+ const nodes=f.fragment.nodes,dim={unit:'pt',value:20};
+ nodes.right.childIds=['signed'];
+ nodes.signed={id:'signed',type:'image',props:{source:{scope:'global',key:'photo'},width:dim,height:dim,align:'center'}};
+ for(const invalid of [['label'],['missing'],['signed','signed']]){
+  f.finalImageIds=invalid;
+  expect(validateTemplate(t).ok).toBe(false);
+ }
+ f.finalImageIds=['signed'];
+ const v=take(validateTemplate(t));
+ const request={docKey:t.docKey,sections:['one','two'].map(instanceKey=>({instanceKey,sectionKey:'A',data:{name:'sample'}}))};
+ const d=take(composeDocument(v,take(prepareGeneration(v,request))));
+ const {pages}=await documentFlow(d,fakeRuntime,{'11111111-1111-4111-8111-111111111111':{width:100,height:100}});
+ expect(pages.length).toBeGreaterThan(2);
+ expect(pages.flatMap(p=>p.images??[])).toHaveLength(2);
+ pages.forEach((p,i)=>expect(p.images?.length??0).toBe(pages[i+1]?.sectionId===p.sectionId?0:1));
+});
+
+it('keeps the band grid but shows nested text only on the selected page',async()=>{
+ const t=fixture(),s=t.sections[0];
+ Object.assign(s.footer,{lastNodeIds:['label']});
+ Object.assign(s.header,{firstNodeIds:['label']});
+ const validated=take(validateTemplate(t));
+ const doc=take(composeDocument(validated,take(prepareGeneration(validated,{
+  docKey:t.docKey,sections:[{sectionKey:'A',instanceKey:'bill',data:{name:'TEST'}}]}))));
+ const {pages}=await documentFlow(doc,fakeRuntime);
+ expect(pages.length).toBeGreaterThan(1);
+ for(const [i,p] of pages.entries()){
+  for(const [part,visible] of [['header',i===0],['footer',i===pages.length-1]] as const)
+   expect(p.commands.some(run=>run.nodeId.endsWith('band-'+part+'~label'))).toBe(visible);
+ }
+ Object.assign(s.footer,{firstNodeIds:['label']});
+ expect(validateTemplate(t).ok).toBe(false);
+});

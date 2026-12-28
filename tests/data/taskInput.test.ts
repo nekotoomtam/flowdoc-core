@@ -116,3 +116,61 @@ it('looks up exact names per Section before summing in preview and task input',a
  s.inputSchema.fields.total.formula.lookup.valueField='name';
  expect(validateTemplate(t).ok).toBe(false);
 });
+
+it('sums nested member rows from the same section for object and task inputs',async()=>{
+ const t=areaCover(),part=t.sections.find((s:any)=>s.sectionKey==='document');
+ const fields=part.inputSchema.fields;
+ fields.groups={type:'array',items:{type:'object',fields:{
+  rows:{type:'array',items:{type:'object',fields:{count:{type:'number',required:true}}}}
+ }}};
+ fields.total={type:'number',formula:{operation:'sum',source:{groupField:'groups',arrayField:'rows',valueField:'count'}}};
+ const q={data:{},sections:[[[1,2],[7]],[[]],[]].map((list,i)=>({sectionKey:'document',instanceKey:'s'+i,
+  data:{parts:[],groups:list.map(nums=>({rows:nums.map(count=>({count}))}))}}))};
+ const template=valid(t),prepared=prepareGeneration(template,{docKey:t.docKey,...q});
+ if(!prepared.ok)throw Error(JSON.stringify(prepared.issues));
+ expect(prepared.value.sections.map(s=>s.data.total)).toEqual([10,0,0]);
+ const {r,raw}=await run(t,q);
+ expect(r.ok).toBe(true);
+ const canonical=JSON.parse(raw);
+ expect(canonical.sections.map((s:any)=>s.data.total)).toEqual([10,0,0]);
+ canonical.sections[0].data.total=22;
+ expect((await api.composeTaskDocument(template,value(canonical))).ok).toBe(false);
+ const override:any=structuredClone(q);override.sections[0].data.total=22;
+ expect((await run(t,override)).r.ok).toBe(false);
+ expect(prepareGeneration(template,{docKey:t.docKey,...override}).ok).toBe(false);
+ fields.total.formula.source.valueField='missing';
+ expect(validateTemplate(t).ok).toBe(false);
+});
+
+it('keeps each summary outside the merged label and derives its own numbers in both drivers',async()=>{
+ const {groupLabelTemplate,groupLabelRequest}=await import('../helpers/groupLabels.js');
+ const t=groupLabelTemplate(),format=t.areaFormats.meeting,rule=format.rowGroups[0];
+ format.inputSchema.fields.companies.items.fields.members.items.fields.qty={type:'number',required:true};
+ rule.rowTemplateIds.push('after');
+ rule.summary={rowTemplateId:'after',sumFields:['qty']};
+ format.fragment.nodes.afterText.children=[{id:'afterLeaf',type:'field-ref',scope:'item',key:'qty'}];
+ const template=valid(t);
+ for(const amounts of [[],[[0.1,0.2],[],[9]],[[4]]]){
+  const {data,sections}=groupLabelRequest(t,amounts.map(list=>({name:'Same',members:list.map(qty=>({name:'M',qty}))})));
+  const q={data,sections},prepared=prepareGeneration(template,{docKey:t.docKey,...q});
+  if(!prepared.ok)throw Error(JSON.stringify(prepared.issues));
+  const composed=api.composeDocument(template,prepared.value);
+  expect(composed.ok,JSON.stringify(composed.issues)).toBe(true);
+  const {r,raw}=await run(t,q);
+  expect(r.ok).toBe(true);
+  const task=await api.composeTaskDocument(template,value(JSON.parse(raw)));
+  expect(task.value).toEqual(composed.value);
+  const doc=composed.value,table=doc.nodes[doc.rootIds[0]];
+  expect(table.rowGroups?.length??0).toBe(amounts.length);
+  for(const [i,g] of (table.rowGroups??[]).entries()){
+   expect(doc.nodes[g.groupLabel.cellId].props.rowSpan).toBe(Math.max(1,amounts[i]!.length));
+   const row=doc.nodes[table.rowIds[table.rowIds.indexOf(g.rowIds.at(-1))+1]];
+   const text=doc.nodes[doc.nodes[row.cellIds[0]].childIds[0]];
+   expect(text.children[0].text).toBe(amounts.length===1?'4':['0.3','0','9'][i]);
+  }
+ }
+ for(const keys of [['qty','qty'],['name'],[],['unknown']]){
+  rule.summary.sumFields=keys;
+  expect(validateTemplate(t).ok).toBe(false);
+ }
+});

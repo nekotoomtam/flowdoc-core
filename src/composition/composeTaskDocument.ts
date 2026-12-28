@@ -49,9 +49,10 @@ export async function composeTaskDocument(template:ValidatedTemplate,input:TaskV
   const scalar=async(scope:any,key:string)=>{const v=await small(await lookup(scope,key));if(v?.kind==='task-image'){const m=marker(v);return m.availability==='available'?m.assetId:'unavailable-'+m.findingId;}return plain(v);};
   const resolve=async(e:BindingEffect):Promise<any>=>{
    check();if(e.kind==='next'){const next=await e.iterator.next();if(next.done)iterators.delete(e.iterator);return next;}
+   if(e.kind==='number')return scalar(e.scope,e.key);
    if(e.kind==='collection'||e.kind==='area')return collection(e.scope,e.key,e.kind==='area');
    const scopes={...e.scopes},refs=access.refs(e.source);
-   const values:any={};for(const r of refs){values[r.scope]??=Object.create(null);if(!Object.hasOwn(values[r.scope],r.key))values[r.scope][r.key]=await scalar(e.scopes[r.scope],r.key);}return {...scopes,...values};
+   const values:any={};for(const r of refs){if(e.derived&&r.scope==='item')continue;values[r.scope]??=Object.create(null);if(!Object.hasOwn(values[r.scope],r.key))values[r.scope][r.key]=await scalar(e.scopes[r.scope],r.key);}return {...scopes,...values};
   };
   const steps=composeSectionsSteps(t,{data:global,sections} as any,d,new ExpansionBudget(50000),access);let step=steps.next();try{while(!step.done){step=steps.next(await resolve(step.value));}}finally{steps.return();}
   if(!d.rootIds.some(id=>d.nodes[id]?.type!=='page-break')&&!d.sections?.some(s=>s.role==='cover'||s.sourceKind==='blank'))return fail('EMPTY_CONTENT');

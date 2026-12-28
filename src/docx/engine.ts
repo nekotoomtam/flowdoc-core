@@ -1,3 +1,4 @@
+import {hasNodeRules,isMeasuredForm,measureForm} from './measured-forms.js';
 import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { ExportResources } from '../runtime/exportResources.js';
@@ -148,6 +149,9 @@ export async function createDocxEngine(input: DocxResources): Promise<Result<Doc
                     const imageOmissions = snapshotImageOmissions(pinned, options.imageOmissions);
                     // Quantize only the renderer-owned snapshot. Measurement and
                     // emitted glyphs must use the same native half-point size.
+                    const form=!imageOmissions.size&&isMeasuredForm(pinned)&&resources.shaperPath&&resources.segmenterPath?snapshotDocxDocument(pinned):undefined;
+                    if(!form&&pinned.sections?.some(s=>s.footer?.finalImageIds?.length||hasNodeRules(s)))
+                        fail('DOCX_INPUT_INVALID','sections','Conditional band nodes require measured form export');
                     const sizeAdaptations = [];
                     for (const [styleId, style] of Object.entries(pinned.styles)) {
                         const sourcePt = style.fontSize.value;
@@ -173,7 +177,8 @@ export async function createDocxEngine(input: DocxResources): Promise<Result<Doc
                     if(!preflight.ok)throw new MappingError(preflight.issues[0]!);
                     const intent=deriveExportIntent(preflight.value);
                     if(!intent.ok)throw new MappingError(intent.issues[0]!);
-                    if(resources.shaperPath&&resources.segmenterPath){
+                    if(form)await measureForm(intent.value,form,prepared,{fonts:resources.fonts,shaperPath:resources.shaperPath!,segmenterPath:resources.segmenterPath!},signal);
+                    else if(resources.shaperPath&&resources.segmenterPath){
                         await prepareSourceLayout(intent.value,{fonts:resources.fonts,shaperPath:resources.shaperPath,segmenterPath:resources.segmenterPath,...(resources.pythonExecutable?{pythonExecutable:resources.pythonExecutable}:{})},signal,textLayout==='native');
                         await prepareMetricBaselines(intent.value,resources.shaperPath,signal,(scope,id)=>scope==='nodes'&&sourceGuide(intent.value,id)!==undefined);
                     }else if(resources.shaperPath)await prepareMetricBaselines(intent.value,resources.shaperPath,signal);

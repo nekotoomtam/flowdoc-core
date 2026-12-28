@@ -18,7 +18,7 @@ export function validateRowGroupMetadata(d: Record<string, any>): Issue[] {
         let previousEnd = t.props?.headerRowCount ?? 0;
         for (const [index, g] of t.rowGroups.entries()) {
             const p = path + `[${index}]`;
-            if (!object(g) || !keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', ...(['groupLabel'])]) || !name(g.groupId) || g.groupId.includes('~') || !Number.isSafeInteger(g.groupIndex) || g.groupIndex !== (nextIndex.get(g.groupId) ?? 0) || !Array.isArray(g.rowIds) || !g.rowIds.length || !g.rowIds.every(name) || !Array.isArray(g.prefixRowIds) || (!g.prefixRowIds.length&&!own(g,'groupLabel')) || !g.prefixRowIds.every(name) || typeof g.empty !== 'boolean' || typeof g.keepStart !== 'boolean') {
+            if (!object(g) || !keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', 'groupLabel','summaryRowId']) || !name(g.groupId) || g.groupId.includes('~') || !Number.isSafeInteger(g.groupIndex) || g.groupIndex !== (nextIndex.get(g.groupId) ?? 0) || !Array.isArray(g.rowIds) || !g.rowIds.length || !g.rowIds.every(name) || !Array.isArray(g.prefixRowIds) || (!g.prefixRowIds.length&&!own(g,'groupLabel')) || !g.prefixRowIds.every(name) || typeof g.empty !== 'boolean' || typeof g.keepStart !== 'boolean') {
                 fail(p);
                 continue;
             }
@@ -29,6 +29,12 @@ export function validateRowGroupMetadata(d: Record<string, any>): Issue[] {
                 continue;
             }
             previousEnd = start + g.rowIds.length;
+            if(own(g,'summaryRowId')){
+                const summary=g.summaryRowId;
+                if(!name(summary)||!g.groupLabel||t.rowIds[previousEnd]!==summary||
+                   d.sourceMap[summary]?.itemIndex!==g.groupIndex)fail(p+'.summaryRowId');
+                previousEnd++;
+            }
             if(own(g,'groupLabel')){
                 const label=g.groupLabel,first=d.nodes[g.firstMemberRowId];
                 if(!object(label)||!keys(label,['cellId','sourceCellId','memberCount'])||!name(label.cellId)||!name(label.sourceCellId)||label.sourceCellId.includes('~')||!Number.isSafeInteger(label.memberCount)||label.memberCount!==(g.empty?0:g.rowIds.length-prefix)||!g.keepStart||!first?.cellIds?.includes(label.cellId)){

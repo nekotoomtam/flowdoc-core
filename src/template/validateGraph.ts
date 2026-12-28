@@ -114,7 +114,10 @@ export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string)
    }
    if(ctx.resolved&&own(n.props,'toc')&&!issues.length&&!contentsTitle(n as import('../composition/resolvedDocument.js').TextBlock))fail(p+'.props.toc');
   }else if(n.type==='area'&&ctx.areas&&!ctx.resolved){
-   if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['areaId','verticalAlign'])||!validId(n.props.areaId)||own(n.props,'verticalAlign')&&!['top','bottom'].includes(n.props.verticalAlign))fail(p);
+   if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['areaId','verticalAlign','minPreviousRows','minPreviousItems'])||
+      (own(n.props,'minPreviousRows')&&own(n.props,'minPreviousItems'))||
+      ['minPreviousRows','minPreviousItems'].some(key=>own(n.props,key)&&(!Number.isSafeInteger(n.props[key])||n.props[key]<1))||
+      !validId(n.props.areaId)||own(n.props,'verticalAlign')&&!['top','bottom'].includes(n.props.verticalAlign))fail(p);
   }else if(n.type==='table-of-contents'&&ctx.contents){
    if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['textStyleId',...(ctx.scopedContents?['scope']:[])])||!name(n.props.textStyleId)||!own(ctx.styles,n.props.textStyleId))fail(p);
    if(ctx.scopedContents&&(!object(n.props?.scope)||!keys(n.props.scope,['kind'])||!['section','document'].includes(n.props.scope.kind)))fail(p+'.props.scope');
@@ -141,15 +144,17 @@ export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string)
      // A body lane owns its grid. This does not extend cell or page-band content.
      const child=own(nodes,cid)?nodes[cid]:undefined;
      if(child?.type==='table'&&!ctx.bandText){
-      if(child.props?.extendVerticalBordersToBodyEnd||child.rowGroups?.length)fail(at+'.childIds');
+      if(child.props?.extendVerticalBordersToBodyEnd||child.props?.extendVerticalBordersToEnding||child.rowGroups?.length)fail(at+'.childIds');
      }else if(!['text-block','image','line'].includes(child?.type))fail(at+'.childIds');
      children.push(cid);
     }
    }
    if(!Number.isFinite(total))fail(p+'.columns');
   }else if(n.type==='table'){
-   if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd']:[]),...(ctx.bodyColumns?['tableOffsetRatio']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
+   if(!keys(n,['id','type','props','columns','rowIds',...(ctx.resolved&&ctx.rowGroups?['rowGroups']:[])])||!object(n.props)||!keys(n.props,['headerRowCount','repeatHeaderRows',...(ctx.cellContent?['headerFillColor','borderColor','borderStyle','borderWidth','borders',...(!ctx.bandText?['extendVerticalBordersToBodyEnd','extendVerticalBordersToEnding']:[]),...(ctx.bodyColumns?['tableOffsetRatio']:[])]:[])])||!Number.isInteger(n.props.headerRowCount)||n.props.headerRowCount<0||n.props.headerRowCount>1||typeof n.props.repeatHeaderRows!=='boolean'||!Array.isArray(n.columns)||!n.columns.length){fail(p);continue;}
    if(own(n.props,'tableOffsetRatio')&&(!validTableOffset(n.props.tableOffsetRatio)||n.props.extendVerticalBordersToBodyEnd))fail(p+'.props.tableOffsetRatio');
+   if(own(n.props,'extendVerticalBordersToEnding')&&(typeof n.props.extendVerticalBordersToEnding!=='boolean'||
+      n.props.extendVerticalBordersToEnding&&n.props.extendVerticalBordersToBodyEnd))fail(p+'.props.extendVerticalBordersToEnding');
    if(own(n.props,'extendVerticalBordersToBodyEnd')&&typeof n.props.extendVerticalBordersToBodyEnd!=='boolean')fail(p+'.props.extendVerticalBordersToBodyEnd');
    for(const key of tableStrokeErrors(n.props))fail(p+'.props.'+key);
    for(const k of ['headerFillColor','borderColor'])if(own(n.props,k)&&(typeof n.props[k]!=='string'||!/^([0-9a-fA-F]{6})$/.test(n.props[k])))fail(p+'.props.'+k);

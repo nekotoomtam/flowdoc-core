@@ -8,6 +8,20 @@ export const validNumber = (value: unknown): value is number =>
 export function formulaSource(value: unknown, schema: ObjectSchema, index: AreaIndex) {
  if (!object(value) || !keys(value, ['operation', 'source', 'lookup']) || value.operation !== 'sum') return;
  const source = value.source;
+ // A section array of groups uses member rows directly, without an Area format.
+ if (object(source) && own(source, 'groupField')) {
+  if (own(value, 'lookup') || !keys(source, ['groupField', 'arrayField', 'valueField'])) return;
+  const {groupField, arrayField, valueField}=source;
+  if (!name(groupField)||!name(arrayField)||!name(valueField)||!own(schema.fields,groupField)) return;
+  const groups=schema.fields[groupField];
+  if (groups?.type!=='array'||!object(groups.items?.fields)||!own(groups.items.fields,arrayField)) return;
+  const array=groups.items.fields[arrayField];
+  if (array?.type!=='array'||!object(array.items?.fields)||!own(array.items.fields,valueField)) return;
+  const field=array.items.fields[valueField];
+  if (field?.type==='number'&&!field.formula)
+   return {area:{key:groupField,field:groups},formatKey:undefined,arrayField,valueField,array,field,lookup:undefined};
+  return;
+ }
  if (!object(source) || !keys(source, ['areaId', 'formatKey', 'arrayField', 'valueField'])) return;
  const { areaId, formatKey, arrayField, valueField } = source;
  if (!name(areaId) || !name(formatKey) || !name(arrayField) || !name(valueField)) return;

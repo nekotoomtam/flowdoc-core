@@ -8,6 +8,9 @@ export function* composePageBandSteps(b:PageBandDefinition,data:PreparedData,sco
  yield*expandRowsSteps({fragment:flatBandFragment(b),inputSchema:b.inputSchema,repeats:[]} as Format,scopes?.global??data,{},undefined,undefined,out.nodes as Record<string,DocumentNode>,out.sourceMap,{access,budget,prefix,scopes,origin:{origin:'authored',sectionId}});
  for(const n of Object.values(b.fragment.nodes))if(n.type==='columns'){budget?.take();const id=prefix+n.id;out.nodes[id]={...structuredClone(n),id,columns:n.columns.map(c=>({...c,childIds:c.childIds.map(x=>prefix+x)}))} as BandColumns;out.sourceMap[id]={origin:'authored',sectionId,sourceId:n.id};}
  out.rootIds=b.fragment.rootIds.map(id=>prefix+id);
+ if(b.firstNodeIds)out.firstNodeIds=b.firstNodeIds.map(id=>prefix+id);
+ if(b.lastNodeIds)out.lastNodeIds=b.lastNodeIds.map(id=>prefix+id);
+ if(b.finalImageIds)out.finalImageIds=b.finalImageIds.map(id=>prefix+id);
  if(b.firstPageOnly)out.firstPageOnly=b.firstPageOnly.map(id=>prefix+id);
  return out;
 }

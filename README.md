@@ -1,6 +1,6 @@
 # FlowDoc Core
 
-Core `0.6.2` supports tables inside authored body columns, table
+Core `0.6.3` supports tables inside authored body columns, table
 offsets and incremental Preview layout. Each table must fit its own column.
 The TypeScript layout path continues long tables across pages. Native DOCX
 keeps the grid editable. See [the template guide](docs/template-guide.md)
@@ -127,6 +127,15 @@ prepared snapshot, renderer capability, public endpoint or PDF readiness claim.
 ## Authority Boundary
 
 Owner: flowdoc-core. This README describes the package API, local build and resource runtime. Project Control owns shared plans, status and acceptance. The matching model20 authoring guide is [Developer Documentation](../flowdoc-project-control/docs/developer/authoring-model20/README.md); older prepared18/19 guides describe earlier packages.
+
+Version 0.6.3 supports a closing Area after repeated table items, bounded
+header and footer heights, and calculated package totals in the measured
+forms path. When a requested item suffix cannot fit, pagination reduces
+the suffix to fit. Check the final signature image and totals on the last
+page after changing row counts. Update fields after editing quantities
+in Microsoft Word. Native table support depends on the measured grid
+and the verified quantity column. The package uses Node 24 and the
+bundled Linux x64 shaping tools.
 
 Package version:0.5.5. Identify its exact source commit and packed-archive
 checksum, then verify the matching v0.5.5 annotated release snapshot. The earlier

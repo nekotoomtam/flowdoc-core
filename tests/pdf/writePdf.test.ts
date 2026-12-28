@@ -7,6 +7,15 @@ const resource = {fontId:'font-regular',subsetBytes:font,subsetPrefix:'FDTEST',p
 const run = {id:'run',nodeId:'text',kind:'glyph-run' as const,text:'ก',fontId:'font-regular',fontSizePt:14,lineHeightPt:24,baselineOffsetPt:18,color:'000000',bounds:{xPt:40,yPt:40,widthPt:100,heightPt:24},glyphs:[{glyphId:1,advancePt:8,offsetXPt:0,offsetYPt:0,clusterStartOffset:0,clusterEndOffset:1}]};
 const draw = {pages:[{widthPt:595.28,heightPt:841.89,backgroundColor:'FFFFFF',commands:[run]}]};
 describe('private PDF writer',()=>{
+  it('ends ActualText at a decomposed sara am without repeating the suffix',()=>{
+    const glyph=run.glyphs[0]!;
+    const command={...run,text:'ำกา',glyphs:[{...glyph,advancePt:0},glyph,
+      {...glyph,clusterStartOffset:1,clusterEndOffset:2},{...glyph,clusterStartOffset:2,clusterEndOffset:3}]};
+    const pdf=Buffer.from(writePdf({pages:[{...draw.pages[0]!,commands:[command]}]},[resource])).toString('latin1');
+    expect(pdf).toContain('/ActualText <FEFF0E33>');
+    expect(pdf).toContain('/ActualText <FEFF0E010E32>');
+    expect(pdf.match(/ BDC/g)?.length).toBe(pdf.match(/EMC/g)?.length);
+  });
   it('keeps the legacy document ID without serializing the whole document or page list',()=>{
     const pages=Array.from({length:3},(_,i)=>({...draw.pages[0]!,commands:[{...run,id:`page-${i}`}]}));
     const input={warnings:[{code:'test',message:'ไทย 🚀 "quote"\\slash\n\ud800'}],pages,anchors:{},pageTexts:undefined,contentsSlots:[]};

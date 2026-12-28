@@ -1,7 +1,9 @@
 import type {BoundLink} from '../composition/linkContract.js';
 import type {ResolvedDocument,TextBlock,TextInline,InlineStyleOverride,Table,TableRow,TableCell,PageBreak,ImageBlock,ContentsBlock,LineBlock,FrameBlock,ColumnsBlock} from '../composition/resolvedDocument.js';
-export interface ComputedText {calculation:'packageQuantityInWords';inputs:{quantity:string;unit:string}}
-export interface NumberFormula {operation:'sum';source:{areaId:string;formatKey:string;arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}
+export type ComputedText = {inputs:{quantity:string;unit:string}} & (
+ {calculation:'packageQuantityInWords'} | {calculation:'packageTotalInWords';arrayField:string;format?:'rectangularTank'|'cylindricalTank'}
+);
+export interface NumberFormula {operation:'sum';source:({areaId:string;formatKey:string}|{groupField:string})&{arrayField:string;valueField:string};lookup?:{arrayField:string;keyField:string;valueField:string}}
 export interface NumberField {type:'number';required?:boolean;default?:number;formula?:NumberFormula;label?:string;description?:string}
 export type NumberDisplay='digits'|'words-th'|'words-en';
 export interface StringField {type:'string';required?:boolean;default?:string;allowEmpty?:boolean;computed?:ComputedText;label?:string;description?:string}
@@ -20,13 +22,13 @@ export type TemplateTextBlock=Omit<TextBlock,'children'|'props'>&{props:Omit<Tex
 export type TemplateImageBlock=Omit<ImageBlock,'props'>&{props:{width:ImageBlock['props']['width'];height:ImageBlock['props']['height'];align?:ImageBlock['props']['align'];source:{scope:BindingScope;key:string}}};
 export interface AreaEntry {format:string;data:Record<string,unknown>}
 export interface AreaField {type:'area';areaId:string;required?:boolean;default?:AreaEntry[];label?:string;description?:string}
-export interface TemplateArea {id:string;type:'area';props:{areaId:string;verticalAlign?:'top'|'bottom'}}
+export interface TemplateArea {id:string;type:'area';props:{areaId:string;minPreviousRows?:number;minPreviousItems?:number;verticalAlign?:'top'|'bottom'}}
 export type TemplateNode=ColumnsBlock|PageBreak|LineBlock|TemplateArea|TemplateTextBlock|Table|TableRow|TableCell|TemplateImageBlock|ContentsBlock|FrameBlock;
 export interface Fragment {rootIds:string[];nodes:Record<string,TemplateNode>}
 export interface Repeat {tableId:string;rowTemplateId:string;source:{scope:'global'|'section'|'local';key:string}}
 export interface CellRepeat {id:string;cellId:string;childTemplateIds:string[];source:{scope:'global'|'section'|'local';key:string}}
 export interface GroupLabel {cellTemplateId:string;emptyCellTemplateId:string}
-export interface RowGroup {id:string;tableId:string;rowTemplateIds:string[];source:Repeat['source'];memberRepeat:{rowTemplateId:string;source:{scope:'group';key:string};emptyRowTemplateId:string};pagination?:{keepStart:boolean};groupLabel?:GroupLabel}
+export interface RowGroup {id:string;tableId:string;rowTemplateIds:string[];source:Repeat['source'];memberRepeat:{rowTemplateId:string;source:{scope:'group';key:string};emptyRowTemplateId:string};summary?:{rowTemplateId:string;sumFields:string[]};pagination?:{keepStart:boolean};groupLabel?:GroupLabel}
 export interface Format {rowGroups?:RowGroup[];label?:string;description?:string;inputSchema:ObjectSchema;fragment:Fragment;repeats:Repeat[];cellRepeats?:CellRepeat[]}
 export interface AreaFormat extends Format {key:string;ownerAreaId:string;sizing?:import('./formatSizing.js').FormatSizing}
 interface TemplateBase {
@@ -43,7 +45,7 @@ export type BandMode='all'|'first'|'continuation'|'none';
 export type BandSizing={mode:'content';minHeight?:import('../composition/resolvedDocument.js').Length;maxHeight?:import('../composition/resolvedDocument.js').Length}|{mode:'fixed';height:import('../composition/resolvedDocument.js').Length};
 export type BandColumns=ColumnsBlock;
 export interface BandPlacement {mode:"page";left:import("../composition/resolvedDocument.js").Length;right:import("../composition/resolvedDocument.js").Length;offset:import("../composition/resolvedDocument.js").Length}
-export interface PageBandDefinition {firstPageOnly?:string[];placement?:BandPlacement;inputSchema:ObjectSchema<StringField|NumberField|DateField|ImageField|LinkField>;fragment:{rootIds:string[];nodes:Record<string,LineBlock|TemplateTextBlock|TemplateImageBlock|BandColumns|Table|TableRow|TableCell|FrameBlock>};baseTextStyleId:string;sizing?:BandSizing;gap?:import('../composition/resolvedDocument.js').Length}
+export interface PageBandDefinition {firstPageOnly?:string[];finalImageIds?:string[];firstNodeIds?:string[];lastNodeIds?:string[];placement?:BandPlacement;inputSchema:ObjectSchema<StringField|NumberField|DateField|ImageField|LinkField>;fragment:{rootIds:string[];nodes:Record<string,LineBlock|TemplateTextBlock|TemplateImageBlock|BandColumns|Table|TableRow|TableCell|FrameBlock>};baseTextStyleId:string;sizing?:BandSizing;gap?:import('../composition/resolvedDocument.js').Length}
 
 export interface SectionDefinition extends TemplateSection {sectionKey:string;label:string;nameBase:string;origin?:{templateId:string;revision:number;sectionId:string};inputSchema:ObjectSchema;header?:PageBandDefinition;footer?:PageBandDefinition;numbering?:PageNumbering}
 export type Template20=TemplateBase&{nodeModelVersion:20;book:{contentSlot:'body';defaultPageLayoutId:string};pageLayouts:Record<string,PageLayout>;sections:SectionDefinition[]};

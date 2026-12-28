@@ -71,3 +71,92 @@ it('absorbs table adjacency into bottom-placement space rather than adding a gap
  expect(draw.pages).toHaveLength(1);expect(draw.pages[0].commands.map(c=>c.text)).toEqual(['BODY','SIGN']);
  expect(Math.max(...draw.pages[0].borders!.map(b=>b.y2Pt))).toBeCloseTo(top+100);
 });
+
+it.each([[3,2],[4,2],[4,5]])('keeps a final protected row with a fitting ending (%i rows, %i lines)',async(count,lines)=>{
+ const d=endingDocument('BODY',Array(lines).fill('SIGN').join('\n'),100);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:count+1},(_,i)=>{
+  const row='row'+i,cell='cell'+i,text='text'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'leaf'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:150,unit:'pt'}}],rowIds};
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
+ expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R'+count]:[]),...Array(lines).fill('SIGN')]);
+});
+
+it.each([2,5])('carries a whole final keepStart group only when the ending fits (%i lines)',async lines=>{
+ const d=endingDocument('BODY',Array(lines).fill('SIGN').join('\n'),100);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:5},(_,i)=>{
+  const row='r'+i,cell='c'+i,text='t'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'l'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{columnIndex:0,colSpan:2,padding:{top:{unit:"pt",value:0},bottom:{unit:"pt",value:0}}},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:75,unit:'pt'}},{width:{value:75,unit:'pt'}}],
+  rowIds,rowGroups:[1,3].map((i,index)=>({groupId:'g',groupIndex:index,rowIds:rowIds.slice(i,i+2),prefixRowIds:[rowIds[i]!],
+    firstMemberRowId:rowIds[i+1]!,keepStart:true,empty:false}))};
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.at(-1)).toEqual([...(lines===2?['HEAD','R3','R4']:[]),...Array(lines).fill('SIGN')]);
+ expect(pages.flat().filter(v=>v.startsWith('R'))).toEqual(['R1','R2','R3','R4']);
+});
+
+it('extends only internal rules of the adjacent table without moving the closing text',async()=>{
+ const t=endingTemplate(),body=t.sections[0].source.fragment;
+ body.nodes.grid={type:'table',id:'grid',columns:[{width:{value:80,unit:'pt'}},{width:{value:120,unit:'pt'}}],
+  props:{headerRowCount:0,repeatHeaderRows:false},rowIds:['row']};
+ body.nodes.row={type:'table-row',id:'row',props:{allowBreak:false},cellIds:['a','b']};
+ for(const id of ['a','b'])body.nodes[id]={id,type:'table-cell',props:{},childIds:id==='a'?['prefix']:[]};
+ body.rootIds=['grid','parts'];
+ const paint=async()=> (await documentFlow(composeSizing(t,[sizingEntry('SIGN')]),fakeRuntime)).pages[0]!;
+ const regular=await paint();
+ body.nodes.grid.props.extendVerticalBordersToEnding=true;
+ const extended=await paint();
+ expect(extended.commands).toEqual(regular.commands);
+ const vertical=(page:typeof regular)=>page.borders!.filter(b=>b.x1Pt===b.x2Pt).sort((a,b)=>a.x1Pt-b.x1Pt);
+ const edges=vertical(extended),old=vertical(regular);
+ expect(edges).toHaveLength(3);
+ expect(edges[0]).toEqual(old[0]);expect(edges[2]).toEqual(old[2]);
+ expect(edges[1]!.y2Pt).toBeCloseTo(top+80);
+ expect(old[1]!.y2Pt).toBeLessThan(top+80);
+ body.nodes.grid.props.extendVerticalBordersToEnding='yes';
+ expect(validateTemplate(t).ok).toBe(false);
+});
+
+it.each([[4,1,115,1],[4,2,115,2],[5,2,115,2],[4,2,90,1]])('keeps %i data rows in order with a requested suffix of %i at height %i',async(count,minimum,height,expected)=>{
+ // 3 rows at 28pt including the heading plus a 20pt signature need 104pt.
+ const d=endingDocument('BODY','SIGN',height);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:count+1},(_,i)=>{
+  const row='row'+i,cell='cell'+i,text='text'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'leaf'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:true},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:150,unit:'pt'}}],rowIds};
+ d.sections![0]!.endingArea!.verticalAlign='top';
+ d.sections![0]!.endingArea!.minPreviousRows=minimum;
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
+ expect(pages.at(-1)).toEqual(['HEAD',...rowIds.slice(-expected).map((_,i)=>'R'+(count-expected+i+1)),'SIGN']);
+});
+
+it('rejects invalid row counts or a missing preceding table',()=>{
+ for(const minPreviousRows of [0,-1,1.5,2]){
+  const t=endingTemplate();
+  t.sections[0].source.fragment.nodes.parts.props.minPreviousRows=minPreviousRows;
+  expect(validateTemplate(t).ok).toBe(false);
+ }
+});

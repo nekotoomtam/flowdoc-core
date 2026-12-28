@@ -1,3 +1,7 @@
+import {Document,Packer} from 'docx';
+import {readFileSync} from 'node:fs';
+import {preflightDocx,deriveExportIntent} from '../../src/docx/profile.js';
+import {buildTable} from '../../src/docx/tables.js';
 import {it,expect} from 'vitest';
 import JSZip from 'jszip';
 import * as api from '../../src/index.js';
@@ -36,4 +40,27 @@ it('protects a final Area even when its signing table has unequal cell margins',
  const {zip,receipt}=await exported(d),xml=await zip.file('word/footnotes.xml')!.async('string');
  expect(xml).toContain('<w:top w:type="dxa" w:w="709"/>');expect(xml).toContain('<w:bottom w:type="dxa" w:w="801"/>');expect(xml).not.toContain('w:before="603"');
  expect(receipt.adaptations).toContainEqual(expect.objectContaining({kind:'table-space-policy',verticalOffsetPolicy:'retain-native'}));
+});
+
+it('preserves the native grid and applies form insets inside cell paragraphs',async()=>{
+ const resources={images:[],fonts:fonts().fonts.map((f,i)=>({
+  id:f.id,legacyAlias:['regular','bold','italic','boldItalic'][i] as any,
+  weight:i===1||i===3?700:400,style:i>=2?'italic' as const:'normal' as const,
+  bytes:readFileSync(f.path),sha256:f.sha256,
+  license:{bytes:readFileSync(f.licenses[0]!.path),sha256:f.licenses[0]!.sha256}
+ }))};
+ const pre=preflightDocx(fixture(),resources);
+ if(!pre.ok)throw Error(JSON.stringify(pre.issues));
+ const intent=deriveExportIntent(pre.value);
+ if(!intent.ok)throw Error(JSON.stringify(intent.issues));
+ const grid=buildTable(intent.value,'table',undefined,400,'nodes',true);
+ if(!grid.ok)throw Error(JSON.stringify(grid.issues));
+ const doc=new Document({sections:[{children:[grid.value.table]}]});
+ const zip=await JSZip.loadAsync(await Packer.toBuffer(doc));
+ const xml=await zip.file('word/document.xml')!.async('string');
+ expect(xml).toContain('<w:tblHeader/>');
+ expect(xml.match(/<w:tc>/g)).toHaveLength(2);
+ expect(xml).toContain('w:before="709"');
+ expect(xml).toContain('w:after="801"');
+ expect(xml.match(/w:line="400" w:lineRule="exact"/g)).toHaveLength(4);
 });

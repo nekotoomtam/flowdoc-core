@@ -117,3 +117,90 @@ it('preserves body column child IDs and values when replaying a stored task',asy
  }}));
  expect(result(await composeTaskDocument(v,value(JSON.parse(text))))).toEqual(direct);
 });
+
+it('derives package totals per section in memory and streamed input, without trusting supplied text',async()=>{
+ const t=assemblyTemplate();t.sections=t.sections.slice(0,1);
+ const section=t.sections[0];
+ Object.assign(section.inputSchema.fields,{
+  summary:{type:'string',computed:{calculation:'packageTotalInWords',arrayField:'cargo',inputs:{quantity:'qty',unit:'unit'}}},
+  cargo:{type:'array',items:{type:'object',fields:{qty:{type:'string'},unit:{type:'string'}}}}
+ });
+ section.source.fragment.nodes.text.children=[{id:'say',type:'field-ref',scope:'section',key:'summary'}];
+ const q:any=assemblyRequest(t);
+ q.sections=[[{qty:'4,630',unit:'Carton'},{qty:'7',unit:' CARTON '}],[{qty:'83',unit:'Package'}]].map((cargo,i)=>({
+  sectionKey:'A',instanceKey:'case-'+i,data:{name:'test',cargo}
+ }));
+ const v=take(validateTemplate(t)),d=take(composeDocument(v,take(prepareGeneration(v,q))));
+ expect(d.rootIds.map((id:string)=>d.nodes[id].children[0].text)).toEqual([
+  'SAY : FOUR THOUSAND SIX HUNDRED THIRTY-SEVEN CARTON ONLY.','SAY : EIGHTY-THREE PACKAGE ONLY.']);
+ let text='';
+ const task=()=>normalizeTaskInput(v,value({data:q.data,sections:q.sections}),{write:async c=>{text+=c},images:{collect:async()=>{},seal:async()=>{},resolve:async()=>{throw Error('no image')}}});
+ take(await task());
+ const saved=JSON.parse(text);
+ expect(take(await composeTaskDocument(v,value(saved)))).toEqual(d);
+ saved.sections[0].data.summary='forged';
+ expect((await composeTaskDocument(v,value(saved))).ok).toBe(false);
+ for(const row of [{qty:'4,63',unit:'Carton'},{qty:'1',unit:'Box'},{qty:'-1',unit:'Carton'},{qty:'999999999999999',unit:'Carton'}]){
+  q.sections[0].data.cargo[1]=row;
+  expect(prepareGeneration(v,q).ok).toBe(false);
+  expect((await task()).ok).toBe(false);
+ }
+ section.inputSchema.fields.summary.computed.arrayField='missing';
+ expect(validateTemplate(t).ok).toBe(false);
+});
+
+it('counts rectangular tanks by quantity, rejects other units and verifies the streamed total',async()=>{
+ const t=assemblyTemplate();t.sections=t.sections.slice(0,1);
+ const section=t.sections[0];
+ const computed={calculation:'packageTotalInWords',format:'rectangularTank',arrayField:'cargo',inputs:{quantity:'qty',unit:'unit'}};
+ Object.assign(section.inputSchema.fields,{
+  summary:{type:'string',computed},
+  cargo:{type:'array',items:{type:'object',fields:{qty:{type:'string'},unit:{type:'string'}}}}
+ });
+ section.source.fragment.nodes.text.children=[{id:'say',type:'field-ref',scope:'section',key:'summary'}];
+ const q:any=assemblyRequest(t);
+ const cargo=[{qty:'1',unit:'TK'}];
+ q.sections=[{sectionKey:'A',instanceKey:'delivery',data:{name:'test',cargo}}];
+ const v=take(validateTemplate(t));
+ const direct=()=>take(prepareGeneration(v,q)).sections[0].data.summary;
+ expect(direct()).toBe('SAY 1 : ONE TANK, RECTANGULAR ONLY.');
+ cargo.push({qty:'20',unit:'tk'});
+ expect(direct()).toBe('SAY 21 : TWENTY-ONE TANKS, RECTANGULAR ONLY.');
+ let text='';
+ const task=()=>normalizeTaskInput(v,value({data:q.data,sections:q.sections}),{write:async c=>{text+=c},images:{collect:async()=>{},seal:async()=>{},resolve:async()=>{throw Error('no image')}}});
+ take(await task());
+ expect(JSON.parse(text).sections[0].data.summary).toBe(direct());
+ cargo[0].unit='KG';
+ expect(prepareGeneration(v,q).ok).toBe(false);
+ expect((await task()).ok).toBe(false);
+ computed.format='other';
+ expect(validateTemplate(t).ok).toBe(false);
+});
+
+it('counts cylindrical tanks by quantity, rejects other units and verifies the streamed total',async()=>{
+ const t=assemblyTemplate();t.sections=t.sections.slice(0,1);
+ const section=t.sections[0];
+ const computed={calculation:'packageTotalInWords',format:'cylindricalTank',arrayField:'cargo',inputs:{quantity:'qty',unit:'unit'}};
+ Object.assign(section.inputSchema.fields,{
+  summary:{type:'string',computed},
+  cargo:{type:'array',items:{type:'object',fields:{qty:{type:'string'},unit:{type:'string'}}}}
+ });
+ section.source.fragment.nodes.text.children=[{id:'say',type:'field-ref',scope:'section',key:'summary'}];
+ const q:any=assemblyRequest(t);
+ const cargo=[{qty:'1',unit:'ISO TANK'}];
+ q.sections=[{sectionKey:'A',instanceKey:'delivery',data:{name:'test',cargo}}];
+ const v=take(validateTemplate(t));
+ const direct=()=>take(prepareGeneration(v,q)).sections[0].data.summary;
+ expect(direct()).toBe('( TOTAL : ONE TANK, CYLINDRICAL ONLY )');
+ cargo.push({qty:'20',unit:'iso tank'});
+ expect(direct()).toBe('( TOTAL : TWENTY-ONE TANKS, CYLINDRICAL ONLY )');
+ let text='';
+ const task=()=>normalizeTaskInput(v,value({data:q.data,sections:q.sections}),{write:async c=>{text+=c},images:{collect:async()=>{},seal:async()=>{},resolve:async()=>{throw Error('no image')}}});
+ take(await task());
+ expect(JSON.parse(text).sections[0].data.summary).toBe(direct());
+ cargo[0].unit='KG';
+ expect(prepareGeneration(v,q).ok).toBe(false);
+ expect((await task()).ok).toBe(false);
+ computed.format='other';
+ expect(validateTemplate(t).ok).toBe(false);
+});

@@ -173,7 +173,7 @@ export function buildSections(intent: ExportIntent) {
             return [new Paragraph({ children: [new PageBreak()], run: { size: 2, sizeComplexScript: 2 }, spacing: { before: 0, after: 0, line: 20 } })]; if (n.type === 'line')
             return [nativeRule(n, pw - toPoints(page.margin.left) - toPoints(page.margin.right)).paragraph]; if (n.type === 'table-of-contents')
             return [new TableOfContents('Contents', { headingStyleRange: '1-3', useAppliedParagraphOutlineLevel: true, hyperlink: true, beginDirty: true, ...(n.props.scope?.kind === 'section' ? { entriesFromBookmark: ctx.sectionName } : {}) })]; fail('DOCX_CAPABILITY_UNSUPPORTED', 'nodes.' + id, 'Unknown body capability'); };
-        const ending=s.endingArea?.rootIds.length?s.endingArea:undefined;
+        const ending=s.endingArea?.verticalAlign==='bottom'&&s.endingArea.rootIds.length?s.endingArea:undefined;
         const flow = take(buildBodyFlow(intent, { sectionId: s.sectionId,bodyHeightPt:bodyHeight, navigation: ctx, special, omittedRootIds: new Set([...emptyContents,...ending?.rootIds??[]]) }));
         let children: FileChild[] = flow.children;
         if(ending){

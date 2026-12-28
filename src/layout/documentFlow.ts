@@ -1,3 +1,4 @@
+import {rowsForItems} from '../composition/tableSuffix.js';
 import {ruleBorder} from './line.js';
 import {paperSizePt} from '../composition/paperSize.js';
 import {columnRuleTable} from '../composition/columnRules.js';
@@ -8,7 +9,7 @@ import {hasBandTables} from '../template/pageBands.js';
 import { measureRule } from './line.js';
 import type { PageFieldSlot } from '../pdf/drawContract.js';
 import { assignSystemPageNumbers } from './systemPageCounting.js';
-import { continuationBand } from '../template/pageBands.js';
+import { bandVisibility, continuationBand } from '../template/pageBands.js';
 import { measurePageBand, selectPageBands, type MeasuredBand } from './pageBands.js';
 import type { BandMode } from '../template/types.js';
 import { measureFixedTextBlock } from './fixedTextBlock.js';
@@ -101,7 +102,12 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             throw new LayoutError((h ? activeBands.header : activeBands.footer)?.rootIds[0] ?? activeNode, 'Page bands exceed 40 percent of inner page height', sectionId, (h ? 'header' : 'footer') + '.sizing');
         return { top: nt, bottom: nb, h, f, hy, fy };
     };
+    // Reserve the same footer geometry throughout. Paint deferred images only
+    // once the last page in this section is known, including streamed layout.
+    let visibility={header:bandVisibility(),footer:bandVisibility()};
+    const finalPaint:(()=>void)[]=[];
     const nextPage = () => {
+        finalPaint.length=0;
         bounds?.signal?.throwIfAborted();
         if(bounds&&pages.length>=bounds.maxPages)throw new LayoutError(activeNode,'Page limit exceeded',sectionId);
         if(fixed)throw new FormatStop('height-limit',[pending(activeNode,'node',{nodeType:d.nodes[activeNode]?.type??'table'})]);
@@ -131,27 +137,35 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         for (const [kind, m, at] of [['header', g.h, g.hy], ['footer', g.f, g.fy]] as const) {
             if (!m)
                 continue;
+            const rule=visibility[kind];
+            const paint=(id:string,emit:()=>void)=>{
+                if(rule.first.has(id)&&current.sectionPageIndex!==0)return;
+                if(rule.last.has(id)||kind==='footer'&&activeBands.footer?.finalImageIds?.includes(id))finalPaint.push(emit);
+                else emit();
+            };
             if(m.fills.length){
                 current.fills??=[];
-                for(const f of m.fills)current.fills.push({...f,xPt:bandRegion(kind).left+f.xPt,yPt:at+f.yPt});
+                for(const f of m.fills)paint(f.nodeId,()=>current.fills!.push({...f,xPt:bandRegion(kind).left+f.xPt,yPt:at+f.yPt}));
             }
             if (m.borders.length) {
                 current.borders ??= [];
                 for (const b of m.borders)
-                    current.borders.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt });
+                    paint(b.nodeId,()=>current.borders!.push({ ...b, x1Pt: bandRegion(kind).left + b.x1Pt, x2Pt: bandRegion(kind).left + b.x2Pt, y1Pt: at + b.y1Pt, y2Pt: at + b.y2Pt }));
             }
             for (const run of m.commands)
                 if (!hideNumbers || !m.numberBlocks.has(run.nodeId))
-                    current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } });
+                    paint(run.nodeId,()=>current.commands.push({ ...run, id: `${kind}-${pages.length}-${run.id}`, bounds: { ...run.bounds, xPt: bandRegion(kind).left + run.bounds.xPt, yPt: at + run.bounds.yPt } }));
             if (!hideNumbers)
                 for (const slot of m.pageFields)
-                    pageFieldSlots.push({ ...slot, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + slot.xPt, yPt: at + slot.yPt });
+                    paint(slot.nodeId,()=>pageFieldSlots.push({ ...slot, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + slot.xPt, yPt: at + slot.yPt }));
             if (!hideNumbers)
                 for (const t of m.pageTexts)
-                    pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt });
+                    paint(t.node.id,()=>pageTexts.push({ ...t, pageIndex: pages.length - 1, sectionId: sectionId!, xPt: bandRegion(kind).left + t.xPt, yPt: at + t.yPt }));
             if (m.images.length) {
-                for (const image of m.images)
-                    addImage({ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt });
+                for (const image of m.images) {
+                    const placed={ ...image, xPt: bandRegion(kind).left + image.xPt, yPt: at + image.yPt };
+                    paint(image.nodeId,()=>addImage(placed));
+                }
             }
         }
     };
@@ -193,14 +207,26 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }else if(bounded){x1Pt=Math.max(left+.25,Math.min(left+available-.25,x1Pt));x2Pt=Math.max(left+.25,Math.min(left+available-.25,x2Pt));}
             current.borders ??= []; current.borders.push({ x1Pt, y1Pt, x2Pt, y2Pt, nodeId, ...strokePaintProps(stroke) }); }
     });
-    const table = async (t: Table) => {
+    // Grow only internal divider segments that actually reach the final row.
+    // This leaves merged cells, blank pages, outer frames and content geometry intact.
+    const extendDividers=(t:Table,target:number)=>{
+        if(!t.props.extendVerticalBordersToEnding||!current.borders?.length||target<=y+epsilon)return;
+        const width=t.columns.reduce((sum,c)=>sum+toPt(c.width),0);
+        const x=left+Math.max(0,available-width)*(t.props.tableOffsetRatio??0);
+        for(const edge of current.borders){
+            if(edge.nodeId!==t.id||edge.x1Pt!==edge.x2Pt||edge.x1Pt<=x+epsilon||edge.x1Pt>=x+width-epsilon||
+               Math.abs(edge.y2Pt-y)>epsilon)continue;
+            edge.y2Pt=Math.max(edge.y2Pt,Math.min(target,current.heightPt-edge.widthPt/2));
+        }
+    };
+    const table = async (t: Table, endingHeight?:()=>Promise<number>, minPreviousRows?:number) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
             // Shift the entire grid, including repeated headings, fills and borders.
             // The page clip and the available width remain in section coordinates.
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
-            await cellTableFlow(d, t, runtime, {bounded,
+            await cellTableFlow(d, t, runtime, {bounded,...(minPreviousRows?{minPreviousRows}:{}),...(endingHeight?{endingHeight}:{}),
                 ...(bounds?.rows?{source:{...bounds.rows,save:point=>bounds.rows!.save({...point,serial,page:pages.length})}}:{}),
                 ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
                     bounds.signal?.throwIfAborted();
@@ -224,7 +250,8 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     }
                     return true;
                 },
-                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; }, nextPage,
+                omitImage(nodeId){const f=instanceForNode(d,nodeId);if(fixed||f?.sizing.mode!=='auto')return false;warnings.push(formatWarning(f,'FORMAT_IMAGE_NOT_SHOWN',{reason:'image-exceeds-page',pending:[pending(nodeId,'image')]}));omittedNodeIds.add(nodeId);return true;}, warn(issue) { warnings.push(issue); }, get top() { return bounded?fixed!.start+.25:top; }, get bottom() { return bounded?limit()-.25:limit(); }, get nextCapacity() { if(fixed)return 0; const g = geometry(sectionPageIndex); return g.bottom - g.top; }, left:left+offset, availableWidth: available, get y() { return y; }, set y(v) { y = v; },
+                nextPage(){if(endingHeight)extendDividers(t,bottom);nextPage();},
                 ...tablePaint(t,bounded),
             });
             if(bounded)y+=.25;
@@ -247,6 +274,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         bands = {};
         continuationBands = {};
         activeBands = section;
+        visibility={header:bandVisibility(section.header),footer:bandVisibility(section.footer)};
         bodySideBorders=section.bodySideBorders===true;
         const ruleTable=columnRuleTable(section,d);
         columnRules=undefined;
@@ -339,7 +367,17 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     // y if it must continue on a fresh page, so no leading gap leaks.
                     if(y>top+epsilon)y+=gap;
                 }
-                await table(n);
+                // Reserve only for the table immediately before the final Area.
+                const follows=ending?.rootIds.length&&section.rootIds[ending.rootStartIndex-1]===id;
+                // Signed forms can have their closing rows inside the grid.
+                // Keep those static rows with the last repeated item.
+                const inline=!ending&&section.footer?.finalImageIds?.length&&section.rootIds.at(-1)===id&&
+                    n.props.repeatHeaderRows&&n.rowIds.length&&d.sourceMap[n.rowIds.at(-1)!]?.itemIndex===undefined&&
+                    n.rowIds.some(row=>d.sourceMap[row]?.itemIndex!==undefined);
+                await table(n,follows?async()=>{
+                    const size=await measure(geometry(sectionPageIndex));
+                    return size.pages===1?size.height:Infinity;
+                }:undefined,follows?ending?.minPreviousRows:inline?rowsForItems(d,id,1):undefined);
             }
             else if (n?.type === 'text-block') {
                 if (n.props.heightMode === 'fixed') {
@@ -408,27 +446,41 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         };
         const instances=(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.rootStartIndex!==undefined).sort((a,b)=>a.rootStartIndex!-b.rootStartIndex!);
         const ending=section.endingArea;
+        // Measure only this Area with the same shared flow, never caller fit
+        // hints. It has no endingArea, so this bounded probe cannot recurse.
+        const measured=new Map<string,{pages:number;height:number}>();
+        const measure=async(g:{top:number;bottom:number})=>{
+            if(!ending)throw new Error('Missing ending area');
+            const key=g.top+':'+g.bottom;
+            const prior=measured.get(key);
+            if(prior)return prior;
+            const {endingArea:_,header:__,footer:___,...source}=section;
+            let extent=0;
+            const probe:ResolvedDocument={...d,rootIds:ending.rootIds,sections:[{...source,rootIds:ending.rootIds,headerMode:'none',footerMode:'none',page:{...section.page,margin:{...section.page.margin,top:{unit:'pt',value:g.top},bottom:{unit:'pt',value:heightPt-g.bottom}}}}],
+                formatInstances:(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.areaId===ending.areaId).map(f=>({...f,...f.rootStartIndex===undefined?{}:{rootStartIndex:f.rootStartIndex-ending.rootStartIndex}}))};
+            const draw=await documentFlow(probe,runtime,images,{maxPages:bounds?.maxPages??10000,...bounds?.signal?{signal:bounds.signal}:{},maxImagePlacements:bounds?.maxImagePlacements??10000,onSectionEnd:e=>{extent=e.y-e.top;}});
+            const result={pages:draw.pages.length,height:extent};
+            measured.set(key,result);
+            return result;
+        };
         const renderEnding=async()=>{
             if(!ending?.rootIds.length)return;
             if(pendingBreak){if(y>top+epsilon)nextPage();pendingBreak=false;}
-            // Measure only this Area with the same shared flow, never caller fit
-            // hints. It has no endingArea, so this bounded probe cannot recurse.
-            const measure=async(g:{top:number;bottom:number})=>{
-                const {endingArea:_,header:__,footer:___,...source}=section;
-                let extent=0;
-                const probe:ResolvedDocument={...d,rootIds:ending.rootIds,sections:[{...source,rootIds:ending.rootIds,headerMode:'none',footerMode:'none',page:{...section.page,margin:{...section.page.margin,top:{unit:'pt',value:g.top},bottom:{unit:'pt',value:heightPt-g.bottom}}}}],
-                    formatInstances:(d.formatInstances??[]).filter(f=>f.sectionId===section.sectionId&&f.areaId===ending.areaId).map(f=>({...f,...f.rootStartIndex===undefined?{}:{rootStartIndex:f.rootStartIndex-ending.rootStartIndex}}))};
-                const draw=await documentFlow(probe,runtime,images,{maxPages:bounds?.maxPages??10000,...bounds?.signal?{signal:bounds.signal}:{},maxImagePlacements:bounds?.maxImagePlacements??10000,onSectionEnd:e=>{extent=e.y-e.top;}});
-                return {pages:draw.pages.length,height:extent};
-            };
             let size=await measure({top,bottom});
+            const preceding=previousRoot?d.nodes[previousRoot]:undefined;
             const adjacent=previousRoot&&d.nodes[previousRoot]?.type==='table'&&d.nodes[ending.rootIds[0]!]?.type==='table';
             const gap=adjacent?(runtime.spacingProbe?.tableBoundaryPt?.(previousRoot!,ending.rootIds[0]!)??0):0;
             if(!Number.isFinite(gap)||gap<0||gap>100)throw new LayoutError(ending.rootIds[0]!,'Invalid spacing probe table boundary');
-            if(size.pages===1&&y+gap+size.height<=bottom+epsilon){y=bottom-size.height;previousRoot=undefined;}
+            if(size.pages===1&&y+gap+size.height<=bottom+epsilon){
+                if(preceding?.type==='table')extendDividers(preceding,bottom-size.height);
+                y=bottom-size.height;previousRoot=undefined;
+            }
             else{
                 const next=geometry(sectionPageIndex),nextSize=await measure(next);
-                if(nextSize.pages===1&&nextSize.height<=next.bottom-next.top+epsilon){nextPage();size=nextSize;y=bottom-size.height;previousRoot=undefined;}
+                if(nextSize.pages===1&&nextSize.height<=next.bottom-next.top+epsilon){
+                    if(preceding?.type==='table')extendDividers(preceding,bottom);
+                    nextPage();size=nextSize;y=bottom-size.height;previousRoot=undefined;
+                }
             }
             // Oversized Areas keep ordinary flow. Only their last-page fragment
             // moves down, and all geometries/field slots move together.
@@ -447,7 +499,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         };
         let position=0,fi=0;
         while(position<section.rootIds.length||fi<instances.length){
-            if(ending?.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
+            if(ending?.verticalAlign==='bottom'&&ending.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
             const f=instances[fi];
             if(!f||f.rootStartIndex!==position){
                 await renderRoot(section.rootIds[position++]!);
@@ -469,6 +521,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             }
             position+=f.rootIds.length;
         }
+        for(const emit of finalPaint)emit();
         bounds?.onSectionEnd?.({y,top,bottom});
     }
     if(!pages.length)throw new LayoutError(d.rootIds[0]??'document','No layout content in document');

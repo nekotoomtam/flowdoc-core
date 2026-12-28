@@ -1,8 +1,19 @@
-# FlowDoc Core 0.6.2 template entrypoint
+# FlowDoc Core 0.6.3 template entrypoint
 
 ## Authority Boundary
 
 Owner: flowdoc-core. This file locates this package's implemented contract and runnable examples. Project Control owns the complete cross-repository authoring documentation and release acceptance; this guide does not publish templates or certify visual output.
+
+The root flags `supportsGroupSums` and `supportsRowGroupSummary` advertise grouped totals to importers.
+
+Version 0.6.3 supports a closing Area after repeated table items, bounded
+header and footer heights, and calculated package totals in the measured
+forms path. When a requested item suffix cannot fit, pagination reduces
+the suffix to fit. Check the final signature image and totals on the last
+page after changing row counts. Update fields after editing quantities
+in Microsoft Word. Native table support depends on the measured grid
+and the verified quantity column. The package uses Node 24 and the
+bundled Linux x64 shaping tools.
 
 For an authored body, a `columns` block uses weighted columns with independent
 `childIds` and an optional `props.gap`. A body table can set
@@ -20,7 +31,7 @@ See `tests/helpers/bodyColumns.ts`, `tests/layout/bodyColumns.test.ts`,
 Use the normal template validator for supported content and dimensions.
 The Rust table-state experiment adds no template fields or runtime dependency.
 
-Package 0.6.2 includes optional
+Package 0.6.3 includes optional
 output base-name metadata, model20-only assembly, opt-in font-height
 calculation, model20 Sections, group-label continuation and streamed task input/PDF.
 Ordinary pt rendering is unchanged. See the root README for the exact native

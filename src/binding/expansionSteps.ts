@@ -3,7 +3,12 @@ import type {Format} from '../template/types.js';
 import type {DocumentNode,SourceEntry} from '../composition/resolvedDocument.js';
 import type {ExpansionOptions} from './expandRows.js';
 import type {AreaExpansionContext} from './expandAreas.js';
-export type BindingEffect={kind:'scalars';source:any;scopes:any}|{kind:'collection';scope:any;key:string}|{kind:'next';iterator:any}|{kind:'area';scope:any;key:string};
+import {NumericSum,validNumber} from '../data/numericValues.js';
+import {ExpansionLimitError} from './expansionBudget.js';
+class SummaryItem {
+ constructor(readonly values:Record<string,number>){}
+}
+export type BindingEffect={kind:'number';scope:any;key:string}|{kind:'scalars';source:any;scopes:any;derived:boolean}|{kind:'collection';scope:any;key:string}|{kind:'next';iterator:any}|{kind:'area';scope:any;key:string};
 type Steps<T>=Generator<BindingEffect,T,any>;
 function* each(scope:any,key:string,visit:(value:any,index:number)=>Steps<void>):Steps<number>{
  const iterator=yield {kind:'collection',scope,key};let index=0;
@@ -18,7 +23,8 @@ export function* expandRowsSteps(format:Format,global:any,local:any,contentIndex
  type Group={groupId:string;groupIndex:number;data:any;labelCellTemplateId?:string|undefined};
  function* clone(sourceId:string,itemIndex?:number,item:any={},repeatId?:string,group?:Group):Steps<string>{
   options.budget?.take();const source=format.fragment.nodes[sourceId]!;
-  const rawScopes={...options.scopes,global,local,item,...group?{group:group.data}:{}},scopes=yield {kind:'scalars',source,scopes:rawScopes};
+  const rawScopes={...options.scopes,global,local,item,...group?{group:group.data}:{}},scopes=yield {kind:'scalars',source,scopes:rawScopes,derived:item instanceof SummaryItem};
+  if(item instanceof SummaryItem)scopes.item=item.values;
   const instancePrefix=prefix+(group?`group-${group.groupId}~index-${group.groupIndex}~`:'')+(repeatId===undefined?'':`repeat-${repeatId}~`),instanceOrigin={...origin,...repeatId===undefined?{}:{repeatId},...group?{groupId:group.groupId,groupIndex:group.groupIndex}:{}};
   const id=instancePrefix+sourceId+(itemIndex===undefined?'':`~item-${itemIndex}`);sourceMap[id]={...instanceOrigin,sourceId,...itemIndex===undefined?{}:{itemIndex}};
   if(source.type==='text-block')nodes[id]={...structuredClone(source),id,props:{...structuredClone(source.props),...(source.props.anchorId===undefined?{}:{anchorId:resolveScalar(source.props.anchorId,scopes)})} as any,children:bindInlines(source.children,scopes,instancePrefix,itemIndex,instanceOrigin,sourceMap,options.budget)};
@@ -38,8 +44,13 @@ export function* expandRowsSteps(format:Format,global:any,local:any,contentIndex
     if(declaration){
      yield*each(rawScopes[declaration.source.scope],declaration.source.key,function*(data,groupIndex){
       const context={groupId:declaration.id,groupIndex,data,labelCellTemplateId:declaration.groupLabel?.cellTemplateId},prefixRowIds:string[]=[];
-      for(const row of declaration.rowTemplateIds.slice(0,-2))prefixRowIds.push(yield*clone(row,undefined,{},undefined,context));
-      const memberIds:string[]=[];const memberCount=yield*each(data,declaration.memberRepeat.source.key,function*(value,i){memberIds.push(yield*clone(declaration.memberRepeat.rowTemplateId,i,value,undefined,context));});
+      for(const row of declaration.rowTemplateIds.slice(0,declaration.summary?-3:-2))prefixRowIds.push(yield*clone(row,undefined,{},undefined,context));
+      const sums=declaration.summary?.sumFields.map(key=>({key,sum:new NumericSum()}));
+      const memberIds:string[]=[];
+      const memberCount=yield*each(data,declaration.memberRepeat.source.key,function*(value,i){
+       if(sums)for(const {key,sum} of sums)sum.add(yield {kind:'number',scope:value,key});
+       memberIds.push(yield*clone(declaration.memberRepeat.rowTemplateId,i,value,undefined,context));
+      });
       if(!memberCount)memberIds.push(yield*clone(declaration.memberRepeat.emptyRowTemplateId,undefined,{},undefined,context));
       let groupLabel:import('../composition/resolvedDocument.js').ResolvedGroupLabel|undefined;
       if(declaration.groupLabel){
@@ -50,6 +61,15 @@ export function* expandRowsSteps(format:Format,global:any,local:any,contentIndex
       }
       const expanded=[...prefixRowIds,...memberIds];for(const row of expanded)rowIds.push(row);
       groups.push({groupId:declaration.id,groupIndex,rowIds:expanded,prefixRowIds,firstMemberRowId:memberIds[0]!,empty:memberCount===0,keepStart:declaration.pagination?.keepStart??!!declaration.groupLabel,...groupLabel?{groupLabel}:{}});
+      // A subtotal is a separate row indexed by group, outside the label span.
+      // Its item scope contains derived numbers only, never caller-supplied totals.
+      if(declaration.summary&&sums){
+       const values=Object.fromEntries(sums.map(({key,sum})=>[key,sum.value()]));
+       if(!Object.values(values).every(validNumber))throw new ExpansionLimitError('Group sum exceeds numeric range');
+       const summaryRowId=yield*clone(declaration.summary.rowTemplateId,groupIndex,new SummaryItem(values));
+       groups.at(-1)!.summaryRowId=summaryRowId;
+       rowIds.push(summaryRowId);
+      }
      });ri+=declaration.rowTemplateIds.length-1;
     }else if(!repeat)rowIds.push(yield*clone(rid));
     else yield*each(rawScopes[repeat.source.scope],repeat.source.key,function*(value,i){rowIds.push(yield*clone(rid,i,value));});
@@ -81,5 +101,5 @@ export function* expandAreaSteps(c:AreaExpansionContext):Steps<string[]>{
  }return result;
 }
 export function driveMemory<T>(steps:Steps<T>):T{
- let step=steps.next();while(!step.done){const e=step.value;const answer=e.kind==='scalars'?e.scopes:e.kind==='next'?e.iterator.next():e.kind==='area'?e.scope[e.key].entries[Symbol.iterator]():e.scope[e.key][Symbol.iterator]();step=steps.next(answer);}return step.value;
+ let step=steps.next();while(!step.done){const e=step.value;const answer=e.kind==='number'?e.scope[e.key]:e.kind==='scalars'?e.scopes:e.kind==='next'?e.iterator.next():e.kind==='area'?e.scope[e.key].entries[Symbol.iterator]():e.scope[e.key][Symbol.iterator]();step=steps.next(answer);}return step.value;
 }

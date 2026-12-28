@@ -14,7 +14,7 @@ export function continuationBand<T extends {rootIds:string[];firstPageOnly?:stri
 }
 export function validatePageBand(b:any,styles:any,path:string,resolved=false,scopeSchemas?:Record<string,import('./types.js').ObjectSchema>,sourceSectionId=path,pageFields=false,assembly=false):Issue[]{
  const issues:Issue[]=[],fail=(p:string)=>issues.push(issue('INVALID_TEMPLATE',p));
- const allowed=resolved?['rootIds','nodes','sourceMap','baseTextStyleId','sizing','gap','placement','firstPageOnly']:['inputSchema','fragment','baseTextStyleId','sizing','gap','placement','firstPageOnly'];
+ const allowed=resolved?['rootIds','nodes','sourceMap','baseTextStyleId','sizing','gap','placement','firstPageOnly','finalImageIds','firstNodeIds','lastNodeIds']:['inputSchema','fragment','baseTextStyleId','sizing','gap','placement','firstPageOnly','finalImageIds','firstNodeIds','lastNodeIds'];
  if(!object(b)||!keys(b,allowed)||!object(styles)||!own(styles,b.baseTextStyleId)){fail(path);return issues;}
  const minimum=styles[b.baseTextStyleId]?.lineHeightPt;
  if(typeof minimum!=='number'||!Number.isFinite(minimum)||minimum<=0){fail(path+'.baseTextStyleId');return issues;}
@@ -25,6 +25,10 @@ export function validatePageBand(b:any,styles:any,path:string,resolved=false,sco
  if(!resolved){validateSchemas(b.inputSchema,path+'.inputSchema',issues,false,true,true);if(object(b.inputSchema?.fields))for(const [key,f] of Object.entries(b.inputSchema.fields))if(!object(f)||!['string','number','date','image','link'].includes(f.type))fail(path+'.inputSchema.fields.'+key);}
  const f=resolved?{rootIds:b.rootIds,nodes:b.nodes}:b.fragment;
  if(!object(f)||!keys(f,['rootIds','nodes'])||!Array.isArray(f.rootIds)||!object(f.nodes)){fail(path+'.fragment');return issues;}
+ if(!validBandRules(b,f.nodes))fail(path+'.pageVisibility');
+ if(own(b,'finalImageIds')&&(!path.endsWith('.footer')||!Array.isArray(b.finalImageIds)||
+    new Set(b.finalImageIds).size!==b.finalImageIds.length||b.finalImageIds.some((id:unknown)=>
+      typeof id!=='string'||!own(f.nodes,id)||f.nodes[id]?.type!=='image')))fail(path+'.finalImageIds');
  if(own(b,'firstPageOnly')&&(!Array.isArray(b.firstPageOnly)||new Set(b.firstPageOnly).size!==b.firstPageOnly.length||b.firstPageOnly.some((id:unknown)=>typeof id!=='string'||!f.rootIds.includes(id))))fail(path+'.firstPageOnly');
  const referenced=new Set<string>(),cellChildren=new Set<string>(),frameChildren=new Set<string>();
  for(const n of Object.values(f.nodes)){
@@ -53,4 +57,37 @@ export function validatePageBand(b:any,styles:any,path:string,resolved=false,sco
  if(!resolved&&!scopeSchemas)for(const n of Object.values(flat.nodes) as any[]){if(n.type==='image'&&n.props.source?.scope!=='global')fail(path+'.nodes.'+n.id);for(const c of n.children??[]){if(c.scope!==undefined&&c.scope!=='global')fail(path+'.nodes.'+n.id);for(const v of Object.values(c))if(object(v)&&own(v,'scope')&&v.scope!=='global')fail(path+'.nodes.'+n.id);}}
  if(resolved){if(!object(b.sourceMap))fail(path+'.sourceMap');else{const expected=new Set<string>();for(const n of Object.values(f.nodes) as any[]){expected.add(n.id);for(const c of n.children??[])expected.add(c.id);}for(const id of expected){const s=b.sourceMap[id];if(!object(s)||!keys(s,['origin','sectionId','sourceId'])||s.origin!=='authored'||s.sectionId!==sourceSectionId||!name(s.sourceId))fail(path+'.sourceMap.'+id);}for(const id of Object.keys(b.sourceMap))if(!expected.has(id))fail(path+'.sourceMap.'+id);}}
  return issues;
+}
+
+// These rules reserve the measured space, including inside cells and frames.
+export function validBandRules(b:any,nodes:any){
+ const seen=new Set<string>();
+ for(const field of ['firstNodeIds','lastNodeIds','firstPageOnly','finalImageIds']){
+  if(!own(b,field))continue;
+  if(!Array.isArray(b[field]))return false;
+  for(const id of b[field]){
+   if(typeof id!=='string'||seen.has(id)||!object(nodes)||!own(nodes,id))return false;
+   seen.add(id);
+  }
+ }
+ return true;
+}
+export function bandVisibility(b?:import('../composition/resolvedDocument.js').ResolvedBand){
+ const collect=(ids:string[]=[])=>{
+  const result=new Set<string>(),pending=[...ids];
+  while(pending.length){
+   const id=pending.pop()!;
+   if(result.has(id))continue;
+   result.add(id);
+   const node=b?.nodes[id];
+   if(!node)continue;
+   if(node.type==='columns'){for(const col of node.columns)for(const child of col.childIds)pending.push(child);}
+   else if(node.type==='table'||node.type==='table-row'||node.type==='table-cell'||node.type==='frame'){
+    const children=node.type==='table'?node.rowIds:node.type==='table-row'?node.cellIds:node.childIds;
+    for(const child of children)pending.push(child);
+   }
+  }
+  return result;
+ };
+ return {first:collect(b?.firstNodeIds),last:collect(b?.lastNodeIds)};
 }

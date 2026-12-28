@@ -1,3 +1,4 @@
+import {validBandRules} from '../template/pageBands.js';
 import {columnGeometry} from '../composition/columnGeometry.js';
 import {resolveInlineStyle} from '../composition/resolveInlineStyle.js';
 import {validTableOffset} from '../composition/resolvedDocument.js';
@@ -301,11 +302,12 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
                     requireValue(Array.isArray(n.rowGroups), at + '.rowGroups', 'Invalid row groups');
                     const groups = new Set<string>();
                     for (const g of n.rowGroups) {
-                        keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', 'groupLabel'], at + '.rowGroups');
+                        keys(g, ['groupId', 'groupIndex', 'rowIds', 'prefixRowIds', 'firstMemberRowId', 'empty', 'keepStart', 'groupLabel', 'summaryRowId'], at + '.rowGroups');
                         requireValue(name(g.groupId) && Number.isSafeInteger(g.groupIndex) && g.groupIndex >= 0 && !groups.has(g.groupId + ':' + g.groupIndex), at + '.rowGroups', 'Invalid/duplicate group');
                         groups.add(g.groupId + ':' + g.groupIndex);
                         idList(g.rowIds, at + '.rowGroups.rowIds');
                         idList(g.prefixRowIds, at + '.rowGroups.prefixRowIds');
+                        if(g.summaryRowId!==undefined)requireValue(name(g.summaryRowId)&&n.rowIds[n.rowIds.indexOf(g.rowIds.at(-1))+1]===g.summaryRowId,at+'.rowGroups.summaryRowId','Invalid group summary');
                         requireValue(g.rowIds.every((x: string) => n.rowIds.includes(x)) && g.prefixRowIds.every((x: string) => g.rowIds.includes(x)) && g.rowIds.includes(g.firstMemberRowId) && typeof g.empty === 'boolean' && typeof g.keepStart === 'boolean', at + '.rowGroups', 'Invalid group membership');
                         if (g.groupLabel !== undefined) {
                             const label = g.groupLabel, lp = at + '.rowGroups.groupLabel';
@@ -379,7 +381,9 @@ function inspect(d: any, r: PrivateResources, profile: DocxProfile, omitted: Rea
         for (const id of roots)
             requireValue(own(map, id), path + '.sourceMap.' + id, 'Root provenance missing');
     }
-    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement', 'firstPageOnly'], path);
+    function band(b: any, path: string, pg: any) { keys(b, ['rootIds', 'nodes', 'sourceMap', 'baseTextStyleId', 'sizing', 'gap', 'placement', 'firstPageOnly', 'finalImageIds', 'firstNodeIds', 'lastNodeIds'], path);
+        requireValue(validBandRules(b,b.nodes),path,'Invalid band page rules');
+        if (b.finalImageIds !== undefined) requireValue(path.endsWith('.footer') && Array.isArray(b.finalImageIds) && new Set(b.finalImageIds).size === b.finalImageIds.length && b.finalImageIds.every((id:unknown) => typeof id==='string' && b.nodes?.[id]?.type==='image'),path+'.finalImageIds','Expected unique footer image IDs');
         if (b.firstPageOnly !== undefined) requireValue(Array.isArray(b.firstPageOnly) && new Set(b.firstPageOnly).size === b.firstPageOnly.length && b.firstPageOnly.every((id:unknown) => typeof id === 'string' && Array.isArray(b.rootIds) && b.rootIds.includes(id)), path + '.firstPageOnly', 'Expected unique band root IDs'); requireValue(own(styles, b.baseTextStyleId), path + '.baseTextStyleId', 'Missing band style'); let width = paperSizePt(pg)[0] - toPoints(pg.margin.left) - toPoints(pg.margin.right); if (b.placement) {
         keys(b.placement, ['mode', 'left', 'right', 'offset'], path + '.placement');
         requireValue(b.placement.mode === 'page', path + '.placement', 'Invalid placement mode');
