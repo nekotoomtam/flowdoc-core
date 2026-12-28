@@ -153,6 +153,18 @@ it('anchors the closing-only page after the item table but preserves a real cont
   pages[1]!.commands.push(run);
   expect(render().built.sections).toHaveLength(3);
 
+  // A grouped table should have the same closing space after a Word
+  // insertion as a multi-page export with the same items.
+  const savedProps=d.nodes.body.props;
+  d.nodes.body.props={...savedProps,extendVerticalBordersToBodyEnd:false,borderStyle:'none',borders:{top:{width:1},headerBottom:{width:1}}};
+  d.nodes.body.rowGroups=[{prefixRowIds:['r1']}];
+  const short=formSections(intent,{images:[],draw:{pages:[{...pages[0],commands:pages[1]!.commands}]}} as any);
+  const shortZip=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:short.built.sections})));
+  await short.apply(shortZip);
+  expect(await shortZip.file('word/document.xml')!.async('string')).toContain('FlowDocEnding');
+  delete d.nodes.body.rowGroups;
+  d.nodes.body.props=savedProps;
+
   // A signed form may have the closing text inside its table instead.
   delete s.endingArea;
   s.footer.finalImageIds=['signed'];
@@ -164,6 +176,13 @@ it('anchors the closing-only page after the item table but preserves a real cont
   pages[2]!.commands[0]={...run,nodeId:'c10t',text:summary};
   expect(render().built.sections).toHaveLength(1);
   expect(spy.mock.calls.at(-1)?.[9]).toBe(2);
+  Object.assign(d.nodes.body.props,{borderStyle:'none',borders:{top:{width:1},headerBottom:{width:1}}});
+  pages[0]!.borders!.push({...edge,y1Pt:365,y2Pt:365});
+  render();
+  expect(spy.mock.calls.at(-1)?.slice(11)).toEqual([2,true]);
+  d.nodes.body.props.repeatHeaderRows=false;
+  expect(render().built.sections).toHaveLength(3);
+  d.nodes.body.props.repeatHeaderRows=true;
   d.nodes.c10t.children[0].text='unverified';
   expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}

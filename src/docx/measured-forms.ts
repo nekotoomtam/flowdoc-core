@@ -123,7 +123,12 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  let bottom=toTwips(s.page.margin.bottom);
  // The actual footer repeats, but the summary only occupies the final page.
  const bodyRules=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all';
- if((tail||inline||bodyRules)&&s.footer){
+ const openHeading=s.headerMode==='all'&&table.props.repeatHeaderRows&&table.props.borderStyle==='none'&&
+  !!table.props.borders?.headerBottom?.width&&!!table.props.borders.top?.width&&(!!table.rowGroups?.length||!!summary);
+ // A one-page grouped table can grow in Word. Reserve its summary
+ // after the items, just as when the source already spans pages.
+ const groupedClosing=!!(openHeading&&s.endingArea&&s.footer&&s.footerMode==='all'&&table.props.headerRowCount===1);
+ if((tail||inline||bodyRules||groupedClosing)&&s.footer){
   const footer=(id:string)=>Object.hasOwn(s.footer!.nodes,id);
   let y=page.heightPt;
   for(const b of last.borders??[])if(footer(b.nodeId))y=Math.min(y,b.y1Pt,b.y2Pt);
@@ -133,7 +138,7 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  }
  if(inline)end=page.heightPt-bottom/20;
  if(!Number.isFinite(end)||top>=end-4)return;
- const moving=inline||flowing||!!tail||!!bodyRules;
+ const moving=inline||flowing||!!tail||!!bodyRules||groupedClosing;
  const reserved=Math.ceil((page.heightPt-end+2)*20);
  // Reserve the closing height in the flow instead of on every page.
  // Word moves this single exact-height paragraph intact on row edits.
@@ -167,13 +172,20 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  }
  // Word paints the cell below its native top border. Draw the measured
  // rule in the repeating band so the cell starts at the PDF centreline.
- const topEdge=dividers.length?page.borders?.find(b=>b.nodeId===table.id&&b.y1Pt===b.y2Pt&&Math.abs(b.y1Pt-top)<.01):undefined;
+ const topEdge=dividers.length||openHeading?page.borders?.find(b=>b.nodeId===table.id&&b.y1Pt===b.y2Pt&&Math.abs(b.y1Pt-top)<.01):undefined;
  const separateTop=table.props.headerRowCount===1&&topEdge?.widthPt&&(!topEdge.style||topEdge.style==='single')?topEdge:undefined;
- const topShift=separateTop?0:Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
+ // The native separator shares a border with the first data row only.
+ // Repeat both measured rules together to reserve identical space on later pages.
+ const separateBottom=openHeading&&separateTop&&!dividers.length?page.borders?.find(b=>
+  b.nodeId===table.id&&b.y1Pt===b.y2Pt&&b.y1Pt>top+.01&&
+  Math.abs(b.x1Pt-separateTop.x1Pt)<.01&&Math.abs(b.x2Pt-separateTop.x2Pt)<.01&&
+  (!b.style||b.style==='single')):undefined;
+ const topShift=separateTop||!dividers.length?0:Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
+ const followLast=!!dividers.length||groupedClosing;
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  (inline||!!tail&&!!s.footer)&&!dividers.length,dividers.length>0,summary?.row,measuredTailRows,separateTop?.widthPt);
+  (inline||!!tail&&!!s.footer)&&!followLast,dividers.length>0,summary?.row,measuredTailRows,separateTop?.widthPt,!!separateBottom);
  if(!result.ok)return;
- return {grid:table,dividers,separateTop,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
+ return {grid:table,dividers,followLast,separateTop,separateBottom,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -286,7 +298,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
    };
    for(const f of layer.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
-   for(const b of layer.borders??[])if(owns(b.nodeId)||(kind==='header'&&b===native?.separateTop)){
+   for(const b of layer.borders??[])if(owns(b.nodeId)||(kind==='header'&&(b===native?.separateTop||b===native?.separateBottom))){
     const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
     if(b.style==='dashed'&&(x===r||y===t)){
      const len=Math.abs(r-x)+Math.abs(t-y);
@@ -386,7 +398,7 @@ export function formSections(intent:ExportIntent,form:Measured){
  return {built,async apply(zip:any){
   // Direct keepNext is copied to every inserted row. A conditional table
   // style follows the real last row even when editing the exported DOCX.
-  if(grids.some(g=>g.dividers.length)){
+  if(grids.some(g=>g.followLast)){
    const styles=await zip.file('word/styles.xml').async('string');
    zip.file('word/styles.xml',styles.replace('</w:styles>',
     '<w:style w:type="table" w:styleId="FlowDocEnding"><w:name w:val="FlowDoc Ending"/>'+
@@ -404,7 +416,7 @@ export function formSections(intent:ExportIntent,form:Measured){
       const scale=size&&text&&tableScales[i]?.get(size+':'+text);
       return scale?run.replace('<w:sz ','<w:w w:val="'+scale+'"/><w:sz '):run;
      });
-     if(grids[i]?.dividers.length){
+     if(grids[i]?.followLast){
       // Let the conditional style supply the default. Preserve positive
       // keeps from explicit item groups and requested minimums.
       table=table.replaceAll('<w:keepNext w:val="false"/>','')

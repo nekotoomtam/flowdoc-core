@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,inlineTotalRow?:number,measuredTailRows?:number,separateTopPt=0): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,inlineTotalRow?:number,measuredTailRows?:number,separateTopPt=0,separateBottom=false): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -116,6 +116,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         const border = nativeStroke(resolveTableStroke(n,'insideHorizontal'));
         const sides={top:nativeStroke(resolveTableStroke(n,'top')),right:nativeStroke(resolveTableStroke(n,'right')),bottom:nativeStroke(resolveTableStroke(n,'bottom')),left:nativeStroke(resolveTableStroke(n,'left')),insideHorizontal:border,insideVertical:nativeStroke(resolveTableStroke(n,'insideVertical')),headerBottom:nativeStroke(resolveTableStroke(n,'headerBottom'))};
         if(separateTopPt)sides.top={...sides.top,style:BorderStyle.NONE,size:0};
+        if(separateBottom)sides.headerBottom={...sides.headerBottom,style:BorderStyle.NONE,size:0};
         // Ordinary open rows inherit the table outline. Explicit cell-level
         // NONE would override that outline at a native Word page boundary.
         // Keep merged tables on the explicit perimeter policy.
@@ -161,8 +162,23 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
            n.props.repeatHeaderRows&&n.props.borderStyle==='none'&&n.props.borders?.top?.width&&n.props.borders.headerBottom?.width){
             const heading=new Set(nodes[n.rowIds[0]].cellIds);
             for(const cell of spacePolicy.cells)if(heading.has(cell.nodeId)){
-                cell.paragraphBeforeTwips=Math.max(0,cell.paragraphBeforeTwips-toTwips(n.props.borders.top.width));
-                cell.paragraphAfterTwips=Math.max(0,cell.paragraphAfterTwips-toTwips(n.props.borders.headerBottom.width));
+                // A top rule drawn by the repeating band consumes no cell space.
+                if(!separateTopPt)cell.paragraphBeforeTwips=Math.max(0,cell.paragraphBeforeTwips-toTwips(n.props.borders.top.width));
+                if(!separateBottom)cell.paragraphAfterTwips=Math.max(0,cell.paragraphAfterTwips-toTwips(n.props.borders.headerBottom.width));
+                // Compensate Word's line rounding once on inline-summary headings.
+                if(separateTopPt&&inlineTotalRow!==undefined)cell.paragraphAfterTwips+=5;
+            }
+            if(separateBottom&&n.rowGroups?.length){
+                // One tenth of a point per prefix/detail join accumulates over
+                // repeated items. Consume only available trailing whitespace.
+                const joins=new Set<string>();
+                for(const group of n.rowGroups){
+                    if(group.empty||!group.prefixRowIds.length)continue;
+                    const prefix=nodes[group.prefixRowIds.at(-1)];
+                    for(const id of prefix.cellIds)joins.add(id);
+                }
+                for(const cell of spacePolicy.cells)if(joins.has(cell.nodeId))
+                    cell.paragraphAfterTwips=Math.max(0,cell.paragraphAfterTwips-2);
             }
         }
         if(pageDividers&&n.props.headerRowCount===1){
