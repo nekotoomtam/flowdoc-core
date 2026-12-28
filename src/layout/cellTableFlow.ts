@@ -1,3 +1,4 @@
+import {rowsForItems} from '../composition/tableSuffix.js';
 import type {TableCut,RowShift} from './browserLayoutCache.js';
 import {resolveTableGrid} from '../composition/tableGrid.js';
 import type {GridCell} from '../composition/tableGrid.js';
@@ -488,21 +489,27 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
   }
   // A natural cut can leave fewer than N rows on the final page even
   // when the Area already fits there. Move the entire suffix in that case.
-  if(s.minPreviousRows&&s.endingHeight&&!s.bounded&&rowIds.length){
+  if(s.minPreviousRows&&!s.bounded&&rowIds.length){
    const end=g.ys.at(-1)!;
-   let index=Math.max(0,rowIds.length-s.minPreviousRows);
-   if(cut>g.ys[index]!+eps&&from<=g.ys[index]!+eps){
-    // Extend the suffix backwards to avoid splitting a merge or a row group.
-    for(let i=index-1;i>=0;i--){
-     if(cellsByRow.get(i)?.some(c=>i+c.rowSpan>index)||
-        starts.some(v=>v.start===i&&i+v.group.rowIds.length>index))index=i;
-    }
-    const start=g.ys[index]!,reserve=await s.endingHeight();
-    const nextHeader=t.props.repeatHeaderRows||start<=eps?headerHeight:0;
-    if(start>=from-eps&&end-from+reserve>capacity+eps&&
-       nextHeader+end-start+reserve<=(s.nextCapacity??0)+eps){
-     if(start>from+eps)cut=start;
-     else if(s.y>s.top+eps){yield;continue;}
+   const requested=Math.max(0,rowIds.length-s.minPreviousRows);
+   if(cut>g.ys[requested]!+eps){
+    const reserve=s.endingHeight?await s.endingHeight():0;
+    if(end-from+reserve>capacity+eps){
+     // A tall suffix may fit only one item. Try its complete group,
+     // including any following notes, before allowing an orphaned Area.
+     const one=s.endingHeight?rowsForItems(d,t.id,1):undefined;
+     const boundaries=new Map(starts.map(v=>[v.start,v.start+v.group.rowIds.length]));
+     for(let index of new Set([requested,...(one?[rowIds.length-one]:[])])){
+      for(let i=index-1;i>=0;i--){
+       if(cellsByRow.get(i)?.some(c=>i+c.rowSpan>index)||(boundaries.get(i)??0)>index)index=i;
+      }
+      const start=g.ys[index]!;
+      const nextHeader=t.props.repeatHeaderRows||start<=eps?headerHeight:0;
+      if(start<from-eps||nextHeader+end-start+reserve>(s.nextCapacity??0)+eps)continue;
+      if(start>from+eps)cut=Math.min(cut,start);
+      else if(s.y>s.top+eps){cut=from;}
+      break;
+     }
     }
    }
   }

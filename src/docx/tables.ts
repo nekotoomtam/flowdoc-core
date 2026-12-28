@@ -77,7 +77,7 @@ function textParts(intent: ExportIntent, id: string, plan: ReadingPlan, forceKee
  const fragments=plan.fragments.filter(f=>f.nodeId===id).sort((a,b)=>a.start-b.start);
  return fragments.map((f,i)=>take(buildTextParagraph(intent,id,{...f,measuredLines,keepNext:forceKeep||f.keepNext,ordinaryBodyOrCell:!protectedFlow&&!plan.edges.some(e=>e.from===id||e.to===id),...(navigation?{navigation}:{}),...(offsets?{spaceBeforeTwips:i===0?offsets.before:0,spaceAfterTwips:i===fragments.length-1?offsets.after:0}:{})})).paragraph);
 }
-export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,closingInset=0,inlineTotalRow?:number): Result<{
+export function buildTable(intent: ExportIntent, nodeId: string, navigation?: NavigationContext,bodyHeightPt?:number,scope='nodes',cellOffsets=false,firstCellRun?:(topTwips:number)=>Run,keepLastWithClosing=false,pageDividers=false,closingInset=0,inlineTotalRow?:number,measuredTailRows?:number): Result<{
     table: Table;
     receipt: {
         spacePolicy: TableSpaceReceipt;
@@ -183,7 +183,7 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
             s.rootIds[s.endingArea.rootStartIndex-1]===nodeId)?.endingArea;
         if(suffix?.minPreviousRows){
             const kept=new Set(keptRowIds);
-            for(const id of n.rowIds.slice(Math.max(n.props.headerRowCount,n.rowIds.length-suffix.minPreviousRows)))
+            for(const id of n.rowIds.slice(Math.max(n.props.headerRowCount,n.rowIds.length-Math.min(suffix.minPreviousRows,measuredTailRows??Infinity))))
                 if(!kept.has(id))keptRowIds.push(id);
         }
         if(keepLastWithClosing&&!keptRowIds.includes(n.rowIds.at(-1)))keptRowIds.push(n.rowIds.at(-1));

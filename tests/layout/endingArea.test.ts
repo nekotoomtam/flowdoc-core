@@ -132,16 +132,16 @@ it('extends only internal rules of the adjacent table without moving the closing
  expect(validateTemplate(t).ok).toBe(false);
 });
 
-it.each([[4,1],[4,2],[5,2]])('keeps %i data rows in order with a requested suffix of %i',async(count,minimum)=>{
+it.each([[4,1,115,1],[4,2,115,2],[5,2,115,2],[4,2,90,1]])('keeps %i data rows in order with a requested suffix of %i at height %i',async(count,minimum,height,expected)=>{
  // 3 rows at 28pt including the heading plus a 20pt signature need 104pt.
- const d=endingDocument('BODY','SIGN',115);
+ const d=endingDocument('BODY','SIGN',height);
  const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
  const rowIds=Array.from({length:count+1},(_,i)=>{
   const row='row'+i,cell='cell'+i,text='text'+i;
   if(prefix.type!=='text-block')throw new Error('Expected text');
   d.nodes[text]={...prefix,id:text,children:[{id:'leaf'+i,type:'text',text:i?'R'+i:'HEAD'}]};
   d.nodes[cell]={id:cell,type:'table-cell',props:{},childIds:[text]};
-  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:true},cellIds:[cell]};
   return row;
  });
  d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:150,unit:'pt'}}],rowIds};
@@ -150,7 +150,7 @@ it.each([[4,1],[4,2],[5,2]])('keeps %i data rows in order with a requested suffi
  const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
  const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
  expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
- expect(pages.at(-1)).toEqual(['HEAD',...rowIds.slice(-minimum).map((_,i)=>'R'+(count-minimum+i+1)),'SIGN']);
+ expect(pages.at(-1)).toEqual(['HEAD',...rowIds.slice(-expected).map((_,i)=>'R'+(count-expected+i+1)),'SIGN']);
 });
 
 it('rejects invalid row counts or a missing preceding table',()=>{

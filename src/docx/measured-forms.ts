@@ -152,9 +152,23 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  // Inserted rows inherit keepNext from their neighbour. A long chain
  // sends the closing paragraph to an empty page. Instead reserve its
  // height inside the last unsplittable row and keep only the anchor outside.
+ // Word moves an entire keepNext chain to a new page even if it
+ // cannot fit there. Bound the chain by the suffix Core actually placed.
+ let measuredTailRows:number|undefined;
+ if(tail&&s.endingArea?.minPreviousRows){
+  const visible=new Set(last.commands.map(cmd=>cmd.nodeId));
+  const first=table.rowIds.findIndex((id,i)=>{
+   const row=nodes[id];
+   return i>=table.props.headerRowCount&&row?.type==='table-row'&&row.cellIds.some(key=>{
+    const cell=nodes[key];
+    return cell?.type==='table-cell'&&cell.childIds.some(child=>visible.has(child));
+   });
+  });
+  measuredTailRows=first<0?0:table.rowIds.length-first;
+ }
  const closingInset=dividers.length?closingLine-20:0;
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  (inline||!!tail&&!!s.footer)&&!closingInset,dividers.length>0,closingInset,summary?.row);
+  (inline||!!tail&&!!s.footer)&&!closingInset,dividers.length>0,closingInset,summary?.row,measuredTailRows);
  if(!result.ok)return;
  // Layout stores stroke centres. Word positions the outside of the first
  // row at the margin; use the same rounded shift for the divider anchors.

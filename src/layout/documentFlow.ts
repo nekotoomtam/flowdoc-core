@@ -1,3 +1,4 @@
+import {rowsForItems} from '../composition/tableSuffix.js';
 import {ruleBorder} from './line.js';
 import {paperSizePt} from '../composition/paperSize.js';
 import {columnRuleTable} from '../composition/columnRules.js';
@@ -368,10 +369,15 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                 }
                 // Reserve only for the table immediately before the final Area.
                 const follows=ending?.rootIds.length&&section.rootIds[ending.rootStartIndex-1]===id;
+                // Signed forms can have their closing rows inside the grid.
+                // Keep those static rows with the last repeated item.
+                const inline=!ending&&section.footer?.finalImageIds?.length&&section.rootIds.at(-1)===id&&
+                    n.props.repeatHeaderRows&&n.rowIds.length&&d.sourceMap[n.rowIds.at(-1)!]?.itemIndex===undefined&&
+                    n.rowIds.some(row=>d.sourceMap[row]?.itemIndex!==undefined);
                 await table(n,follows?async()=>{
                     const size=await measure(geometry(sectionPageIndex));
                     return size.pages===1?size.height:Infinity;
-                }:undefined,follows?ending?.minPreviousRows:undefined);
+                }:undefined,follows?ending?.minPreviousRows:inline?rowsForItems(d,id,1):undefined);
             }
             else if (n?.type === 'text-block') {
                 if (n.props.heightMode === 'fixed') {
