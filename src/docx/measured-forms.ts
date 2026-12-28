@@ -165,14 +165,15 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
   });
   measuredTailRows=first<0?0:table.rowIds.length-first;
  }
- const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  (inline||!!tail&&!!s.footer)&&!dividers.length,dividers.length>0,summary?.row,measuredTailRows);
- if(!result.ok)return;
- // Layout stores stroke centres. Word positions the outside of the first
- // row at the margin; use the same rounded shift for the divider anchors.
+ // Word paints the cell below its native top border. Draw the measured
+ // rule in the repeating band so the cell starts at the PDF centreline.
  const topEdge=dividers.length?page.borders?.find(b=>b.nodeId===table.id&&b.y1Pt===b.y2Pt&&Math.abs(b.y1Pt-top)<.01):undefined;
- const topShift=Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
- return {grid:table,dividers,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
+ const separateTop=table.props.headerRowCount===1&&topEdge?.widthPt&&(!topEdge.style||topEdge.style==='single')?topEdge:undefined;
+ const topShift=separateTop?0:Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
+ const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
+  (inline||!!tail&&!!s.footer)&&!dividers.length,dividers.length>0,summary?.row,measuredTailRows,separateTop?.widthPt);
+ if(!result.ok)return;
+ return {grid:table,dividers,separateTop,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -285,7 +286,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     shapes.push(`<v:rect id="form${++serial}" style="${style(x,y,w,h,serial)}" filled="t" fillcolor="#${color}" stroked="f">${wrap}</v:rect>`);
    };
    for(const f of layer.fills??[])if(owns(f.nodeId))rect(f.xPt,f.yPt,f.widthPt,f.heightPt,f.color);
-   for(const b of layer.borders??[])if(owns(b.nodeId)){
+   for(const b of layer.borders??[])if(owns(b.nodeId)||(kind==='header'&&b===native?.separateTop)){
     const {x1Pt:x,y1Pt:y,x2Pt:r,y2Pt:t,widthPt:w}=b;
     if(b.style==='dashed'&&(x===r||y===t)){
      const len=Math.abs(r-x)+Math.abs(t-y);

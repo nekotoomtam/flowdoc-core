@@ -135,8 +135,10 @@ it('anchors the closing-only page after the item table but preserves a real cont
   expect(await archive.file('word/styles.xml')!.async('string')).toContain('<w:tblStylePr w:type="lastRow"><w:pPr><w:keepNext/>');
   expect(grid).not.toContain('w:line="40"');
   expect(afterGrid).toContain('w:line="60"');
-  expect(content).toMatch(/<w:pgMar [^>]*w:top="6920"/);
-  expect(content).toContain('margin-top:-1pt');
+  expect(content).toMatch(/<w:pgMar [^>]*w:top="6940"/);
+  expect(content).toContain('margin-top:0pt');
+  expect(headers.join('')).toContain('margin-top:346pt;width:564pt;height:2pt');
+  expect(spy.mock.calls.at(-1)?.[11]).toBe(2);
   const cells=content.split('</w:tr>')[0]!.split('<w:tc>');
   expect(cells[1]).not.toContain('height:148pt');
   for(const cell of cells.slice(2)){
