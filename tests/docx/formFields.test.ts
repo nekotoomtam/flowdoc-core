@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {pagePieces,packageFields,inlineTankTotal} from '../../src/docx/form-fields.js';
+import {pagePieces,packageFields,inlineTankTotal,tankTotal} from '../../src/docx/form-fields.js';
 
 it('keeps literal text around current and section page fields',()=>{
  const node:any={children:[{type:'text',text:'Page '},{type:'system-page-field',field:'current'},
@@ -45,7 +45,11 @@ it('addresses the physical Word quantity column without summing identifiers or w
  row('head',['Name','Packages','KGM']);
  row('a',['PO 100','(','3','ISO TANK )\nUN 1993','21,940'],0);
  row('b',['PO 123','(','2','ISO TANK )\nSUNMIDE 305-70X','900'],1);
+ const detached=tankTotal(d,grid,'FDGrid0Rows');
+ expect(detached?.pieces[1]?.code).toContain('SUM(FDGrid0Rows C:C)');
+ expect(detached?.text).toBe('( TOTAL : FIVE TANKS, CYLINDRICAL ONLY )');
  row('summary',['','( TOTAL : FIVE TANKS, CYLINDRICAL ONLY )','']);
+ expect(tankTotal(d,grid,'FDGrid0Rows')).toBeUndefined();
  const total=inlineTankTotal(d,grid);
  expect(total?.pieces[1]?.code).toContain('SUM(C:C)');
  expect(total?.pieces.map(p=>p.text).join('')).toBe(total?.text);

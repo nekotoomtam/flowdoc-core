@@ -179,7 +179,7 @@ it('anchors the closing-only page after the item table but preserves a real cont
   Object.assign(d.nodes.body.props,{borderStyle:'none',borders:{top:{width:1},headerBottom:{width:1}}});
   pages[0]!.borders!.push({...edge,y1Pt:365,y2Pt:365});
   render();
-  expect(spy.mock.calls.at(-1)?.slice(11)).toEqual([2,true]);
+  expect(spy.mock.calls.at(-1)?.slice(11)).toEqual([2,true,false]);
   d.nodes.body.props.repeatHeaderRows=false;
   expect(render().built.sections).toHaveLength(3);
   d.nodes.body.props.repeatHeaderRows=true;

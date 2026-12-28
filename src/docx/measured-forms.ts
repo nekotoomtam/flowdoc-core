@@ -1,7 +1,7 @@
 import {LayoutError} from '../layout/textFlow.js';
 import {bandVisibility} from '../template/pageBands.js';
 import {prepareReadingMeasurements} from './reading-measurements.js';
-import {inlineTankTotal,packageFields,pagePieces,type Piece} from './form-fields.js';
+import {tankTotal,inlineTankTotal,packageFields,pagePieces,type Piece} from './form-fields.js';
 import {buildTable} from './tables.js';
 import {toTwips} from './units.js';
 import {Header,Footer,ImageRun,Paragraph,TextRun,LineRuleType,type ISectionOptions} from 'docx';
@@ -60,7 +60,7 @@ const pt=(v:number)=>Number(v.toFixed(3))+'pt';
 
 // Keep a single text grid in Word's flow. The closing area stays anchored
 // to the paragraph after the table, so it travels to the final page.
-function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pages'][number]){
+function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pages'][number],bookmark:string){
  const s=intent.document.sections?.find(x=>x.sectionId===page.sectionId);
  if(!s)return;
  // Some forms close inside the item grid. Only accept a single verified
@@ -123,8 +123,10 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  let bottom=toTwips(s.page.margin.bottom);
  // The actual footer repeats, but the summary only occupies the final page.
  const bodyRules=table.props.extendVerticalBordersToBodyEnd&&s.headerMode==='all'&&s.footerMode==='all';
+ const candidate=s.endingArea&&!table.rowGroups?.length?tankTotal(intent.document,table,bookmark):undefined;
+ const detachedTotal=candidate&&last.commands.some(run=>closing(run.nodeId)&&run.text===candidate.text)?candidate:undefined;
  const openHeading=s.headerMode==='all'&&table.props.repeatHeaderRows&&table.props.borderStyle==='none'&&
-  !!table.props.borders?.headerBottom?.width&&!!table.props.borders.top?.width&&(!!table.rowGroups?.length||!!summary);
+  !!table.props.borders?.headerBottom?.width&&!!table.props.borders.top?.width&&(!!table.rowGroups?.length||!!summary||!!detachedTotal);
  // A one-page grouped table can grow in Word. Reserve its summary
  // after the items, just as when the source already spans pages.
  const groupedClosing=!!(openHeading&&s.endingArea&&s.footer&&s.footerMode==='all'&&table.props.headerRowCount===1);
@@ -183,9 +185,9 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  const topShift=separateTop||!dividers.length?0:Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
  const followLast=!!dividers.length||groupedClosing;
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  (inline||!!tail&&!!s.footer)&&!followLast,dividers.length>0,summary?.row,measuredTailRows,separateTop?.widthPt,!!separateBottom);
+  (inline||!!tail&&!!s.footer)&&!followLast,dividers.length>0,summary?.row,measuredTailRows,separateTop?.widthPt,!!separateBottom,!!detachedTotal);
  if(!result.ok)return;
- return {grid:table,dividers,followLast,separateTop,separateBottom,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
+ return {grid:table,detachedTotal,dividers,followLast,separateTop,separateBottom,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -258,9 +260,9 @@ export function formSections(intent:ExportIntent,form:Measured){
   if(consumed.has(page))continue;
   const source=intent.document.sections?.find(s=>s.sectionId===page.sectionId);
   if(!source)fail('DOCX_INPUT_INVALID','sections','Unknown page owner');
-  const native=nativeBody(intent,form.draw,page);
-  if(native)for(const next of native.continuations)consumed.add(next);
   const bookmark='FDGrid'+sections.length+'Rows';
+  const native=nativeBody(intent,form.draw,page,bookmark);
+  if(native)for(const next of native.continuations)consumed.add(next);
   const totals=native?packageFields(intent.document,native.grid,bookmark):undefined;
   if(native){
    grids.push(native);
@@ -336,7 +338,7 @@ export function formSections(intent:ExportIntent,form:Measured){
     const block=source!.header?.nodes[run.nodeId]??source!.footer?.nodes[run.nodeId]??intent.document.nodes[run.nodeId];
     const value=kind==='body'&&block?.type==='text-block'&&block.children.length===1&&block.children[0]?.type==='text'
       ?block.children[0].text:undefined;
-    const total=value?totals?.get(value):undefined;
+    const total=value?(native?.detachedTotal?.text===value?native.detachedTotal.pieces:totals?.get(value)):undefined;
     if(total){
      if(emittedTotals.has(run.nodeId))continue;
      emittedTotals.add(run.nodeId);

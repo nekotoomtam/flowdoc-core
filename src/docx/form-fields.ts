@@ -97,6 +97,12 @@ export function packageFields(d:ResolvedDocument,table:Table,bookmark:string){
 // Word addresses cells by their ordinal within a row, even with gridSpan.
 // Accept a sum only when all other rows leave that ordinal nonnumeric.
 export function inlineTankTotal(d:ResolvedDocument,table:Table){
+ return tankTotal(d,table);
+}
+
+// A separate closing Area is outside the table in Word. Address its
+// quantity column through the native grid bookmark instead of the host.
+export function tankTotal(d:ResolvedDocument,table:Table,bookmark?:string){
  const total=new PackageTotal('cylindricalTank');
  let ordinal=-1,count=0;
  const rows=table.rowIds.map(id=>{
@@ -120,10 +126,10 @@ export function inlineTankTotal(d:ResolvedDocument,table:Table){
  }
  if(ordinal<0||count>999999||rows.some((row,i)=>!repeat(i)&&/\d/.test(row[ordinal]??'')))return;
  const text=total.text(),r=rows.findIndex(row=>row.includes(text));
- if(r<0||rows[r]![ordinal]===text)return;
- const column=String.fromCharCode(65+ordinal),sum='SUM('+column+':'+column+')';
+ if(bookmark?r>=0:r<0||rows[r]![ordinal]===text)return;
+ const column=String.fromCharCode(65+ordinal),sum='SUM('+(bookmark?bookmark+' ':'')+column+':'+column+')';
  const words=text.slice(10,text.indexOf(' TANK'));
- return {text,row:r,cell:rows[r]!.indexOf(text),pieces:[
+ return {text,row:r,cell:rows[r]?.indexOf(text)??-1,pieces:[
   {text:'( TOTAL : '},{text:words,code:'='+sum+' \\* CardText \\* Upper'},
   {text:' TANK'},{text:count===1?'':'S',code:'=ABS('+sum+'-1) \\# "\'S\';\'S\';\'\'"'},
   {text:', CYLINDRICAL ONLY )'}
