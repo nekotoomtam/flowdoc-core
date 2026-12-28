@@ -113,6 +113,7 @@ it('anchors the closing-only page after the item table but preserves a real cont
   pages[1]!.borders![0]={...edge,y1Pt:347,y2Pt:347};
   for(const x of [138,248])pages[0]!.borders!.push({...edge,x1Pt:x,x2Pt:x,y1Pt:347,y2Pt:495});
   pages[1]!.commands.push({...run,nodeId:'c01t',text:'3',fontSizePt:9.8});
+  pages[0]!.borders![0]!.widthPt=2;
   const repeated=render();
   expect(spy.mock.calls.at(-1)?.slice(7,10)).toEqual([false,true,40]);
   const archive=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:repeated.built.sections})));
@@ -121,6 +122,8 @@ it('anchors the closing-only page after the item table but preserves a real cont
   expect(headers.join('')).not.toContain('height:148pt');
   const content=await archive.file('word/document.xml')!.async('string');
   expect(content.match(/<w:tbl>/g)).toHaveLength(1);
+  expect(content).toMatch(/<w:pgMar [^>]*w:top="6920"/);
+  expect(content).toContain('margin-top:-1pt');
   const cells=content.split('</w:tr>')[0]!.split('<w:tc>');
   expect(cells[1]).not.toContain('height:148pt');
   for(const cell of cells.slice(2)){

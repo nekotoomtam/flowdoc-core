@@ -156,7 +156,11 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
   (inline||!!tail&&!!s.footer)&&!closingInset,dividers.length>0,closingInset,summary?.row);
  if(!result.ok)return;
- return {grid:table,dividers,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine:closingLine-closingInset,...result.value,margin:{top:Math.round(inset*20),bottom:moving?bottom:reserved,
+ // Layout stores stroke centres. Word positions the outside of the first
+ // row at the margin; use the same rounded shift for the divider anchors.
+ const topEdge=dividers.length?page.borders?.find(b=>b.nodeId===table.id&&b.y1Pt===b.y2Pt&&Math.abs(b.y1Pt-top)<.01):undefined;
+ const topShift=Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
+ return {grid:table,dividers,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine:closingLine-closingInset,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -193,8 +197,7 @@ function putTableTotal(xml:string,summary:ReturnType<typeof inlineTankTotal>){
 // the rule. The cell origin includes its left inset and top stroke.
 function anchorRules(xml:string,native:NonNullable<ReturnType<typeof nativeBody>>,index:number){
  if(!native.dividers.length)return xml;
- const top=native.grid.props.borders?.top?.width;
- const dy=top?toTwips(top)/20:0;
+ const dy=native.topShift/20;
  let attached=0;
  const result=xml.replace(/<w:tr>[\s\S]*?<\/w:tr>/,row=>{
   let col=0;
