@@ -118,17 +118,23 @@ it('anchors the closing-only page after the item table but preserves a real cont
   s.endingArea.minPreviousRows=2;
   pages[2]!.commands.push({...run,nodeId:'c10t',text:summary});
   render();
-  expect(spy.mock.calls.at(-1)?.[11]).toBe(1);
+  expect(spy.mock.calls.at(-1)?.[10]).toBe(1);
   pages[2]!.commands.pop();
   delete s.endingArea.minPreviousRows;
   const repeated=render();
-  expect(spy.mock.calls.at(-1)?.slice(7,10)).toEqual([false,true,40]);
+  expect(spy.mock.calls.at(-1)?.slice(7,9)).toEqual([false,true]);
   const archive=await JSZip.loadAsync(await Packer.toBuffer(new Document({sections:repeated.built.sections})));
   await repeated.apply(archive);
   const headers=await Promise.all(archive.file(/^word\/header\d+\.xml$/).map(f=>f.async('string')));
   expect(headers.join('')).not.toContain('height:148pt');
   const content=await archive.file('word/document.xml')!.async('string');
   expect(content.match(/<w:tbl>/g)).toHaveLength(1);
+  const [grid,afterGrid]=content.split('</w:tbl>');
+  expect(grid).toContain('<w:tblStyle w:val="FlowDocEnding"/>');
+  expect(grid).not.toContain('<w:keepNext w:val="false"/>');
+  expect(await archive.file('word/styles.xml')!.async('string')).toContain('<w:tblStylePr w:type="lastRow"><w:pPr><w:keepNext/>');
+  expect(grid).not.toContain('w:line="40"');
+  expect(afterGrid).toContain('w:line="60"');
   expect(content).toMatch(/<w:pgMar [^>]*w:top="6920"/);
   expect(content).toContain('margin-top:-1pt');
   const cells=content.split('</w:tr>')[0]!.split('<w:tc>');
@@ -155,7 +161,7 @@ it('anchors the closing-only page after the item table but preserves a real cont
   pages[1]!.commands.pop();
   pages[2]!.commands[0]={...run,nodeId:'c10t',text:summary};
   expect(render().built.sections).toHaveLength(1);
-  expect(spy.mock.calls.at(-1)?.[10]).toBe(2);
+  expect(spy.mock.calls.at(-1)?.[9]).toBe(2);
   d.nodes.c10t.children[0].text='unverified';
   expect(render().built.sections).toHaveLength(3);
  }finally{spy.mockRestore();}

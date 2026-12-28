@@ -149,9 +149,8 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
   if(dividers.length!==table.columns.length-1||heading?.type!=='table-row'||
      heading.cellIds.length!==table.columns.length||!table.props.repeatHeaderRows)return;
  }
- // Inserted rows inherit keepNext from their neighbour. A long chain
- // sends the closing paragraph to an empty page. Instead reserve its
- // height inside the last unsplittable row and keep only the anchor outside.
+ // Reserve summary space in the following paragraph. Padding the final
+ // row instead changes its measured height and is copied on row insertion.
  // Word moves an entire keepNext chain to a new page even if it
  // cannot fit there. Bound the chain by the suffix Core actually placed.
  let measuredTailRows:number|undefined;
@@ -166,15 +165,14 @@ function nativeBody(intent:ExportIntent,draw:DrawDocument,page:DrawDocument['pag
   });
   measuredTailRows=first<0?0:table.rowIds.length-first;
  }
- const closingInset=dividers.length?closingLine-20:0;
  const result=buildTable(intent,table.id,undefined,(moving?page.heightPt-bottom/20:end)-top-3,'nodes',true,undefined,
-  (inline||!!tail&&!!s.footer)&&!closingInset,dividers.length>0,closingInset,summary?.row,measuredTailRows);
+  (inline||!!tail&&!!s.footer)&&!dividers.length,dividers.length>0,summary?.row,measuredTailRows);
  if(!result.ok)return;
  // Layout stores stroke centres. Word positions the outside of the first
  // row at the margin; use the same rounded shift for the divider anchors.
  const topEdge=dividers.length?page.borders?.find(b=>b.nodeId===table.id&&b.y1Pt===b.y2Pt&&Math.abs(b.y1Pt-top)<.01):undefined;
  const topShift=Math.min(Math.round(inset*20),Math.round((topEdge?.widthPt??0)*10));
- return {grid:table,dividers,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine:closingLine-closingInset,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
+ return {grid:table,dividers,topShift,ids,tail,continuations:pages.slice(1),spacer:Math.round((top-inset)*20),flowing,closingLine,...result.value,margin:{top:Math.round(inset*20)-topShift,bottom:moving?bottom:reserved,
    left:toTwips(s.page.margin.left),right:toTwips(s.page.margin.right),header:0,footer:0}};
 }
 
@@ -385,6 +383,14 @@ export function formSections(intent:ExportIntent,form:Measured){
  }
  const built:ReturnType<typeof buildSections>={sections,imageReferences,receipts,anchors:[],footnotes:{},endingAreas:[],omittedSections:[],leadingExcluded:0};
  return {built,async apply(zip:any){
+  // Direct keepNext is copied to every inserted row. A conditional table
+  // style follows the real last row even when editing the exported DOCX.
+  if(grids.some(g=>g.dividers.length)){
+   const styles=await zip.file('word/styles.xml').async('string');
+   zip.file('word/styles.xml',styles.replace('</w:styles>',
+    '<w:style w:type="table" w:styleId="FlowDocEnding"><w:name w:val="FlowDoc Ending"/>'+
+    '<w:tblStylePr w:type="lastRow"><w:pPr><w:keepNext/></w:pPr></w:tblStylePr></w:style></w:styles>'));
+  }
   for(const path of Object.keys(zip.files)){
    if(!/^word\/(document|header\d+|footer\d+)\.xml$/.test(path))continue;
    let xml:string=await zip.file(path).async('string');
@@ -397,6 +403,13 @@ export function formSections(intent:ExportIntent,form:Measured){
       const scale=size&&text&&tableScales[i]?.get(size+':'+text);
       return scale?run.replace('<w:sz ','<w:w w:val="'+scale+'"/><w:sz '):run;
      });
+     if(grids[i]?.dividers.length){
+      // Let the conditional style supply the default. Preserve positive
+      // keeps from explicit item groups and requested minimums.
+      table=table.replaceAll('<w:keepNext w:val="false"/>','')
+       .replace('<w:tblPr>','<w:tblPr><w:tblStyle w:val="FlowDocEnding"/>')
+       .replace('</w:tblPr>','<w:tblLook w:val="0640" w:lastRow="1" w:noHBand="1" w:noVBand="1"/></w:tblPr>');
+     }
      table=putTableTotal(table,summaries[i]);
      if(grids[i])table=anchorRules(table,grids[i]!,i);
      const name=bookmarks[i++];
