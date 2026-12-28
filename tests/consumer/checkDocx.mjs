@@ -33,10 +33,10 @@ async function both(name,document,provider=noImages,resources=base){
  const path='/consumer/output/docx-'+name+'.docx';await writeFile(path,db);await writeFile('/consumer/output/docx-'+name+'.pdf',pb);paths.push(path);
  results.push({name,schemaVersion:document.schemaVersion,nodeModelVersion:document.nodeModelVersion,sourceSha256:hash(before),docx:dr,pdf:pr});return {document,docx:dr,pdf:pr};
 }
-const references={binding:'7c53233dbb6948891e3300c154b7d5923502dc580aa10bc8ed1f84a1f31c26fc',table:'444fc0aeeab63a129e7b44c3cc8f6a7751e84f8909047f6b6b3e714990014004'};
+const references={binding:'8463ec21bc355f59be2f6e5fbee2cabdcb870c90b1aa1810c8aa778aa8e85e8f',table:'bd3053bd2bbea2594ea71b8ec169c74d19d09e94810023c0040e4820f273f821'};
 for(const [prefix,input] of [['binding','request'],['table','short']]){
  const d=compose(await fixture(prefix+'-template.json'),await fixture(prefix+'-'+input+'.json'));
- const r=await both(prefix,d);assert.equal(r.pdf.sha256,references[prefix],'PDF must retain the I0 reference bytes');
+ const r=await both(prefix,d);assert.equal(r.pdf.sha256,references[prefix],'PDF must retain the 0.6.3 reference bytes');
 }
 const t=await fixture('format-sizing-template.json');t.schemaVersion=2;
 for(const f of Object.values(t.areaFormats))f.sizing={mode:'auto'};
