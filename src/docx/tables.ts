@@ -179,6 +179,13 @@ export function buildTable(intent: ExportIntent, nodeId: string, navigation?: Na
         }
         const plan=inBand?undefined:take(deriveReadingPlan(intent));
         const keptRowIds=[...new Set<string>(plan?.keptRows[nodeId]??[])];
+        const suffix=intent.document.sections?.find(s=>s.endingArea?.rootIds.length&&
+            s.rootIds[s.endingArea.rootStartIndex-1]===nodeId)?.endingArea;
+        if(suffix?.minPreviousRows){
+            const kept=new Set(keptRowIds);
+            for(const id of n.rowIds.slice(Math.max(n.props.headerRowCount,n.rowIds.length-suffix.minPreviousRows)))
+                if(!kept.has(id))keptRowIds.push(id);
+        }
         if(keepLastWithClosing&&!keptRowIds.includes(n.rowIds.at(-1)))keptRowIds.push(n.rowIds.at(-1));
         if(inlineTotalRow!==undefined){
             // Keep the total and following notes with the final item and

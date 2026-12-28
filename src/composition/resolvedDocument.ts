@@ -39,7 +39,7 @@ export interface ColumnsBlock {
 }
 export type DocumentNode=ColumnsBlock|PageBreak|LineBlock|TextBlock|Table|TableRow|TableCell|ImageBlock|ContentsBlock|FrameBlock;
 export interface FormatInstance {sectionId:string;areaId:string;areaEntryIndex:number;areaFormatId:string;format:string;sizing:import('../template/formatSizing.js').FormatSizing;rootIds:string[];rootStartIndex?:number}
-export interface EndingArea {areaId:string;verticalAlign:'bottom';rootStartIndex:number;rootIds:string[]}
+export interface EndingArea {areaId:string;minPreviousRows?:number;verticalAlign:'top'|'bottom';rootStartIndex:number;rootIds:string[]}
 export interface ResolvedDocument {
   formatInstances?:FormatInstance[];
   schemaVersion:1|2;nodeModelVersion:20;template:{templateId:string;docKey:string;version:number};

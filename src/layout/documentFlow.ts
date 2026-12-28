@@ -218,14 +218,14 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
             edge.y2Pt=Math.max(edge.y2Pt,Math.min(target,current.heightPt-edge.widthPt/2));
         }
     };
-    const table = async (t: Table, endingHeight?:()=>Promise<number>) => {
+    const table = async (t: Table, endingHeight?:()=>Promise<number>, minPreviousRows?:number) => {
         const bounded=!!fixed; if(bounded)y+=.25;
         {
             // Shift the entire grid, including repeated headings, fills and borders.
             // The page clip and the available width remain in section coordinates.
             const offset=t.props.tableOffsetRatio===undefined?0:
                 Math.max(0,available-t.columns.reduce((sum,column)=>sum+toPt(column.width),0))*t.props.tableOffsetRatio;
-            await cellTableFlow(d, t, runtime, {bounded,...(endingHeight?{endingHeight}:{}),
+            await cellTableFlow(d, t, runtime, {bounded,...(minPreviousRows?{minPreviousRows}:{}),...(endingHeight?{endingHeight}:{}),
                 ...(bounds?.rows?{source:{...bounds.rows,save:point=>bounds.rows!.save({...point,serial,page:pages.length})}}:{}),
                 ...(bounds?.pauseTable?{pauseAfterPage:async(measuredRows:number,retainedRows:number)=>{
                     bounds.signal?.throwIfAborted();
@@ -366,12 +366,12 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
                     // y if it must continue on a fresh page, so no leading gap leaks.
                     if(y>top+epsilon)y+=gap;
                 }
-                // Only the body table immediately preceding a bottom area may reserve space.
+                // Reserve only for the table immediately before the final Area.
                 const follows=ending?.rootIds.length&&section.rootIds[ending.rootStartIndex-1]===id;
                 await table(n,follows?async()=>{
                     const size=await measure(geometry(sectionPageIndex));
                     return size.pages===1?size.height:Infinity;
-                }:undefined);
+                }:undefined,follows?ending?.minPreviousRows:undefined);
             }
             else if (n?.type === 'text-block') {
                 if (n.props.heightMode === 'fixed') {
@@ -493,7 +493,7 @@ export async function documentFlow(d: ResolvedDocument, runtime: TextRuntime, im
         };
         let position=0,fi=0;
         while(position<section.rootIds.length||fi<instances.length){
-            if(ending?.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
+            if(ending?.verticalAlign==='bottom'&&ending.rootIds.length&&position===ending.rootStartIndex){await renderEnding();position=section.rootIds.length;fi=instances.length;continue;}
             const f=instances[fi];
             if(!f||f.rootStartIndex!==position){
                 await renderRoot(section.rootIds[position++]!);

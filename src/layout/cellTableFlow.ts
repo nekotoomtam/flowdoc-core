@@ -29,6 +29,7 @@ export interface RowSource {
  exhausted:()=>never;
 }
 export interface CellTablePageSink {
+ minPreviousRows?:number;
  endingHeight?():Promise<number>;
  source?:RowSource;
  pauseAfterPage?:(measuredRows:number,retainedRows:number)=>Promise<void>;
@@ -80,7 +81,7 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
  };
  // A suspended pass owns this solver, including line carries and drawing
  // order. Only independent text rows can discard finished measurements.
- const pause=grid&&s.pauseAfterPage&&!pass&&!s.bounded&&!runtime.browserCache&&!runtime.spacingProbe&&
+ const pause=!s.minPreviousRows&&grid&&s.pauseAfterPage&&!pass&&!s.bounded&&!runtime.browserCache&&!runtime.spacingProbe&&
   !t.props.headerRowCount&&!t.rowGroups?.length&&(s.source||t.rowIds.length>=100)&&grid.cells.every(c=>{
    const cell=d.nodes[c.id];
    if(c.rowSpan!==1||c.colSpan!==1||cell?.type!=='table-cell'||cell.childIds.length!==1)return false;
@@ -136,7 +137,7 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
  // Within a pass, geometry is reusable even when no browser plan survives it.
  const simpleRows=!s.bounded&&!t.rowGroups?.length&&!runtime.spacingProbe&&!keptParagraphs.length&&
   body.every(c=>c.rowSpan===1);
- const planCache=simpleRows?runtime.browserCache:undefined;
+ const planCache=simpleRows&&!s.minPreviousRows?runtime.browserCache:undefined;
  // The grid already visits rows in order. Within an unmerged row only
  // the maximum matters. Retain the full solver for non-independent rows.
  const independent=simpleRows&&body.every(c=>c.colSpan===1);
@@ -482,6 +483,26 @@ export async function* tablePages(d:ResolvedDocument,t:Table,runtime:TextRuntime
      // Subtracting top padding makes whole-line carry move that line as well.
      const earlier=base+remaining[carry]!.offset+c.padding.bottom;
      if(earlier>=from-eps&&earlier<cut-eps){cut=Math.max(from,earlier);paragraphCut=true;}
+    }
+   }
+  }
+  // A natural cut can leave fewer than N rows on the final page even
+  // when the Area already fits there. Move the entire suffix in that case.
+  if(s.minPreviousRows&&s.endingHeight&&!s.bounded&&rowIds.length){
+   const end=g.ys.at(-1)!;
+   let index=Math.max(0,rowIds.length-s.minPreviousRows);
+   if(cut>g.ys[index]!+eps&&from<=g.ys[index]!+eps){
+    // Extend the suffix backwards to avoid splitting a merge or a row group.
+    for(let i=index-1;i>=0;i--){
+     if(cellsByRow.get(i)?.some(c=>i+c.rowSpan>index)||
+        starts.some(v=>v.start===i&&i+v.group.rowIds.length>index))index=i;
+    }
+    const start=g.ys[index]!,reserve=await s.endingHeight();
+    const nextHeader=t.props.repeatHeaderRows||start<=eps?headerHeight:0;
+    if(start>=from-eps&&end-from+reserve>capacity+eps&&
+       nextHeader+end-start+reserve<=(s.nextCapacity??0)+eps){
+     if(start>from+eps)cut=start;
+     else if(s.y>s.top+eps){yield;continue;}
     }
    }
   }

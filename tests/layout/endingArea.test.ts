@@ -131,3 +131,32 @@ it('extends only internal rules of the adjacent table without moving the closing
  body.nodes.grid.props.extendVerticalBordersToEnding='yes';
  expect(validateTemplate(t).ok).toBe(false);
 });
+
+it.each([[4,1],[4,2],[5,2]])('keeps %i data rows in order with a requested suffix of %i',async(count,minimum)=>{
+ // 3 rows at 28pt including the heading plus a 20pt signature need 104pt.
+ const d=endingDocument('BODY','SIGN',115);
+ const id=d.sections![0]!.rootIds[0]!,prefix=d.nodes[id]!;
+ const rowIds=Array.from({length:count+1},(_,i)=>{
+  const row='row'+i,cell='cell'+i,text='text'+i;
+  if(prefix.type!=='text-block')throw new Error('Expected text');
+  d.nodes[text]={...prefix,id:text,children:[{id:'leaf'+i,type:'text',text:i?'R'+i:'HEAD'}]};
+  d.nodes[cell]={id:cell,type:'table-cell',props:{},childIds:[text]};
+  d.nodes[row]={id:row,type:'table-row',props:{allowBreak:false},cellIds:[cell]};
+  return row;
+ });
+ d.nodes[id]={id,type:'table',props:{headerRowCount:1,repeatHeaderRows:true},columns:[{width:{value:150,unit:'pt'}}],rowIds};
+ d.sections![0]!.endingArea!.verticalAlign='top';
+ d.sections![0]!.endingArea!.minPreviousRows=minimum;
+ const draw=await documentFlow(d,fakeRuntime,{}, {maxPages:4});
+ const pages=draw.pages.map(p=>p.commands.map(c=>c.text));
+ expect(pages.flat().filter(t=>t.startsWith('R'))).toEqual(rowIds.slice(1).map((_,i)=>'R'+(i+1)));
+ expect(pages.at(-1)).toEqual(['HEAD',...rowIds.slice(-minimum).map((_,i)=>'R'+(count-minimum+i+1)),'SIGN']);
+});
+
+it('rejects invalid row counts or a missing preceding table',()=>{
+ for(const minPreviousRows of [0,-1,1.5,2]){
+  const t=endingTemplate();
+  t.sections[0].source.fragment.nodes.parts.props.minPreviousRows=minPreviousRows;
+  expect(validateTemplate(t).ok).toBe(false);
+ }
+});
