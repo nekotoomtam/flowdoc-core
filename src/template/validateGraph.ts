@@ -114,7 +114,10 @@ export function validateGraphWithIds(input:unknown,ctx:GraphContext,path:string)
    }
    if(ctx.resolved&&own(n.props,'toc')&&!issues.length&&!contentsTitle(n as import('../composition/resolvedDocument.js').TextBlock))fail(p+'.props.toc');
   }else if(n.type==='area'&&ctx.areas&&!ctx.resolved){
-   if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['areaId','verticalAlign','minPreviousRows'])||own(n.props,'minPreviousRows')&&(!Number.isSafeInteger(n.props.minPreviousRows)||n.props.minPreviousRows<1)||!validId(n.props.areaId)||own(n.props,'verticalAlign')&&!['top','bottom'].includes(n.props.verticalAlign))fail(p);
+   if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['areaId','verticalAlign','minPreviousRows','minPreviousItems'])||
+      (own(n.props,'minPreviousRows')&&own(n.props,'minPreviousItems'))||
+      ['minPreviousRows','minPreviousItems'].some(key=>own(n.props,key)&&(!Number.isSafeInteger(n.props[key])||n.props[key]<1))||
+      !validId(n.props.areaId)||own(n.props,'verticalAlign')&&!['top','bottom'].includes(n.props.verticalAlign))fail(p);
   }else if(n.type==='table-of-contents'&&ctx.contents){
    if(!keys(n,['id','type','props'])||!object(n.props)||!keys(n.props,['textStyleId',...(ctx.scopedContents?['scope']:[])])||!name(n.props.textStyleId)||!own(ctx.styles,n.props.textStyleId))fail(p);
    if(ctx.scopedContents&&(!object(n.props?.scope)||!keys(n.props.scope,['kind'])||!['section','document'].includes(n.props.scope.kind)))fail(p+'.props.scope');

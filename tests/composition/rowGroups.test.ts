@@ -1,3 +1,4 @@
+import {endingTemplate} from '../helpers/endingArea.js';
 import {defaultUses} from '../helpers/sectionUses.js';
 import {it,expect} from 'vitest';
 import {validateTemplate} from '../../src/template/validateTemplate.js';
@@ -136,4 +137,26 @@ it('keeps required-before-default and strict unknown-key rules at the second lev
  const r=rowGroupRequest([{name:'X',members:[{name:'Person',unused:'ignore'}]}]);const p=prepareGeneration(v,r);expect(p.ok).toBe(false);if(p.ok)throw Error('unknown key accepted');
  expect(p.issues).toContainEqual(expect.objectContaining({code:'INVALID_DATA',path:'sections[0].data.details[0].data.companies[0].members[0].unused'}));expect(p.warnings).toEqual([]);
  delete r.sections[0].data.details[0].data.companies[0].members[0].unused;expect(rows(ok(composeDocument(v,ok(prepareGeneration(v,r)))))).toContain('Person');
+});
+
+it('resolves an item minimum after expansion, including all detail lines and a static tail',()=>{
+ const t=endingTemplate(),section=t.sections[0],format=rowGroupTemplate().areaFormats.meeting;
+ const parts=section.source.fragment.nodes.parts;
+ section.source.fragment=format.fragment;
+ section.source.fragment.nodes.parts=parts;
+ section.source.fragment.rootIds.push('parts');
+ section.source.rowGroups=format.rowGroups;
+ section.source.rowGroups[0].source.scope='section';
+ section.inputSchema.fields.companies=format.inputSchema.fields.companies;
+ const companies=[{name:'First',members:[]},{name:'Second',members:[{name:'A'},{name:'B'}]},{name:'Last',members:[{name:'C'}]}];
+ const req={docKey:t.docKey,data:{},sections:[{sectionKey:section.sectionKey,instanceKey:'document',data:{companies,parts:[{format:'panel',data:{text:'SIGN'}}]}}]};
+ parts.props.minPreviousItems=2;
+ // Two prefixes per group, three details and the static row after the last group.
+ expect(compose(t,req).sections[0].endingArea.minPreviousRows).toBe(8);
+ companies[1]!.members.pop();
+ expect(compose(t,req).sections[0].endingArea.minPreviousRows).toBe(7);
+ parts.props.minPreviousRows=2;
+ expect(validateTemplate(t).ok).toBe(false);
+ delete parts.props.minPreviousItems;
+ expect(compose(t,req).sections[0].endingArea.minPreviousRows).toBe(2);
 });

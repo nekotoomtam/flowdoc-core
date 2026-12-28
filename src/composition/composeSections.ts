@@ -7,6 +7,24 @@ import type { PreparedInput } from '../data/types.js';
 import type { ResolvedDocument } from './resolvedDocument.js';
 import { buildAreaIndex } from '../template/areas.js';
 import { expandRowsSteps,driveMemory,type BindingEffect } from '../binding/expansionSteps.js';
+// Resolve after expansion so layout and Word see the same physical suffix.
+// Count a group once regardless of its detail lines, empty row or subtotal.
+function rowsForItems(d:ResolvedDocument,id:string|undefined,count:number){
+    const table=id&&d.nodes[id];
+    if(!table||table.type!=='table')return;
+    const groups=table.rowGroups??[];
+    const starts=new Set(groups.map(g=>g.rowIds[0]));
+    const totals=new Set(groups.map(g=>g.summaryRowId));
+    let first:number|undefined;
+    for(let i=table.rowIds.length-1;i>=table.props.headerRowCount;i--){
+        const row=table.rowIds[i]!,origin=d.sourceMap[row];
+        if(!starts.has(row)&&(origin?.groupId!==undefined||origin?.itemIndex===undefined||totals.has(row)))continue;
+        first=i;
+        if(--count===0)break;
+    }
+    // In a plain table each body row represents one item.
+    return first===undefined?Math.min(count,table.rowIds.length-table.props.headerRowCount):table.rowIds.length-first;
+}
 export function* composeSectionsSteps(t: TemplateDefinition, p: PreparedInput, d: ResolvedDocument,budget = new ExpansionBudget(),access?:import('../template/taskAccess.js').TemplateAccess): Generator<BindingEffect,void,any> {
     const areaIndex = access?.areaIndex ?? buildAreaIndex(t);
     d.sections = [];
@@ -19,9 +37,14 @@ export function* composeSectionsSteps(t: TemplateDefinition, p: PreparedInput, d
         const rootIds = s.source.kind === 'blank' ? [] : yield*expandRowsSteps({ ...s.source, inputSchema: { type: 'object', fields: {} } }, p.data, {}, undefined, undefined, d.nodes, d.sourceMap, { access, budget, areaIndex, scopes, prefix, rootOffset:0, formatInstances, origin: { origin: 'authored', sectionId } });
         d.sections.push({ ...({ numbering: normalizeNumbering(s as import("../template/types.js").SectionDefinition) }), ...({ headerMode: s.headerMode ?? 'all', footerMode: s.footerMode ?? 'all' }), ...({ role: s.role ?? 'body', sourceKind: s.source.kind }), ...(s.bodySideBorders?{bodySideBorders:true}:{}),definitionId:s.id,instanceKey:use.instanceKey,sectionKey:use.sectionKey,sectionId, pageLayoutId, page: structuredClone(t.pageLayouts[pageLayoutId]!.page), rootIds });
         const last=s.source.kind==='authored'?s.source.fragment.nodes[s.source.fragment.rootIds.at(-1)!]:undefined;
-        if(last?.type==='area'&&(last.props.verticalAlign==='bottom'||last.props.minPreviousRows)){
+        if(last?.type==='area'&&(last.props.verticalAlign==='bottom'||last.props.minPreviousRows||last.props.minPreviousItems)){
             const ids=rootIds.filter(id=>d.sourceMap[id]?.areaId===last.props.areaId);
-            d.sections.at(-1)!.endingArea={areaId:last.props.areaId,verticalAlign:last.props.verticalAlign??'top',...(last.props.minPreviousRows?{minPreviousRows:last.props.minPreviousRows}:{}),rootIds:ids,rootStartIndex:rootIds.length-ids.length};
+            const rootStartIndex=rootIds.length-ids.length;
+            const minimum=last.props.minPreviousItems
+                ?rowsForItems(d,rootIds[rootStartIndex-1],last.props.minPreviousItems):last.props.minPreviousRows;
+            if(last.props.verticalAlign==='bottom'||minimum)
+                d.sections.at(-1)!.endingArea={areaId:last.props.areaId,verticalAlign:last.props.verticalAlign??'top',
+                    ...(minimum?{minPreviousRows:minimum}:{}),rootIds:ids,rootStartIndex};
         }
         {
             const def = s as import('../template/types.js').SectionDefinition;
