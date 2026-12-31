@@ -85,12 +85,29 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
     const style=intent.document.styles[node.props.textStyleId]!;
     // A right tab also aligns the text following the field. Never fold a
     // trailing label into the reserved space or change compact field layout.
-    if(node.children.at(-1)?.type!=='system-page-field'||block.spans.filter(s=>s.type==='system-page-field').length!==1)
+    if(node.children.at(-1)?.type!=='system-page-field')
       fail('DOCX_CAPABILITY_UNSUPPORTED',r.scope+'.'+r.id,'A fixed page slot must end the paragraph',r.id);
     const measured=await measurePageFieldText(node,style,r.width,measuredRuntime);
     if(measured.heightPt!==style.lineHeightPt||measured.slots.some(s=>s.widthPt<advance*fieldDigitBudget(intent)||s.yPt!==0))
       fail('DOCX_GEOMETRY_UNREPRESENTABLE',r.scope+'.'+r.id,'Page fields must fit a single reserved band line',r.id);
-    slots.set(JSON.stringify([r.scope,r.id]),measured.slots.map(s=>Math.round((s.xPt+s.widthPt)*20)));
+    // Word right-aligns the field and separator up to the next tab,
+    // excluding trailing spaces. PDF reserves those spaces in the next X.
+    const fields=block.spans.filter(s=>s.type==='system-page-field');
+    const stops:number[]=[];
+    for(const [i,slot] of measured.slots.entries()){
+     const next=measured.slots[i+1];
+     let end=next?.xPt??(slot.xPt+slot.widthPt);
+     if(next){
+      const separator=block.text.slice(fields[i]!.range[1],fields[i+1]!.range[0]);
+      const spaces=separator.match(/ +$/)?.[0];
+      if(spaces){
+       const shaped=await measuredRuntime.shape(spaces,effective.font.id,effective.sizeHalfPoints/2);
+       end-=shaped.glyphs.reduce((n,g)=>n+g.advancePt,0);
+      }
+     }
+     stops.push(Math.round(end*20));
+    }
+    slots.set(JSON.stringify([r.scope,r.id]),stops);
     result.set(k,{height:measured.heightPt,firstLineHeight:measured.heightPt,lines:1});
     continue;
    }
