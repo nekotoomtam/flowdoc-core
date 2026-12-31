@@ -66,6 +66,26 @@ native('keeps authored heading navigation while applying bounded source baseline
  expect(r.result.adaptations.find((a:any)=>a.kind==='text-baseline-policy')).toMatchObject({policy:'font-metric-exact'});
  const xml=await r.zip.file('word/document.xml')!.async('string');expect(xml).toContain('<w:outlineLvl w:val="0"/>');expect(xml).toContain('<w:bookmarkStart');
 });
+native('aligns a live PAGE field to the measured right edge of a reserved header slot',async()=>{
+ const t=bandTemplate();t.sections=[t.sections[0]];t.areaFormats={};
+ for(const style of Object.values(t.styles)as any[]){style.fontSize={unit:'pt',value:12};style.lineHeightPt=22;}
+ const head=t.sections[0].header.fragment.nodes.title;
+ const width={value:24,unit:'pt'};
+ head.children.push({id:'current',type:'system-page-field',field:'current',width});
+ const render=async()=>{
+  const r=await exported(composeForMetric(t,{docKey:t.docKey,data:{projectName:'BODY'},sections:defaultUses(t).map((u:any)=>({...u,header:{projectName:'HEADER intro'},footer:{projectName:'FOOT'}}))}));
+  const xml=(await Promise.all(Object.keys(r.zip.files).filter(p=>/^word\/header\d+\.xml$/.test(p)).map(p=>r.zip.file(p)!.async('string')))).join('');
+  expect(xml).toContain('PAGE');expect(xml).toContain('<w:tab/>');
+  expect(xml).toContain('w:val="right"');
+  return Number(xml.match(/<w:tab [^>]*w:pos="(\d+)"/)?.[1]);
+ };
+ const end=await render();
+ expect(end).toBeGreaterThan(480);
+ width.value+=12;
+ expect(await render()).toBe(end+240);
+ width.value=1;
+ await expect(render()).rejects.toThrow(/DOCX_GEOMETRY_UNREPRESENTABLE/);
+});
 native('proves plain band and compact page-field baselines without replacing native fields',async()=>{
  const t=bandTemplate();t.sections=[t.sections[0]];t.areaFormats={};for(const style of Object.values(t.styles)as any[]){style.fontSize={unit:'pt',value:12};style.lineHeightPt=18;}const foot=t.sections[0].footer.fragment.nodes.title;foot.props.pageFieldLayout='compact';foot.children.push({id:'current',type:'system-page-field',field:'current',width:{value:36,unit:'pt'}});
  const r=await exported(composeForMetric(t,{docKey:t.docKey,data:{projectName:'BODY'},sections:defaultUses(t).map((u:any)=>u.sectionKey==='intro'?{...u,header:{projectName:'HEAD'},footer:{projectName:'PAGE'}}:u)}));const decisions=r.result.adaptations.filter((a:any)=>a.kind==='text-baseline-policy'&&a.scope!=='nodes');expect(decisions).toHaveLength(2);expect(decisions.every((a:any)=>a.policy==='font-metric-exact')).toBe(true);

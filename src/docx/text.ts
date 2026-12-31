@@ -1,5 +1,6 @@
 import { required } from './types.js';
-import { BorderStyle, Paragraph, TextRun, OnOffElement, XmlComponent,XmlAttributeComponent,LineRuleType, ExternalHyperlink, InternalHyperlink, type ParagraphChild, type IRunOptions, type IRunStylePropertiesOptions } from 'docx';
+import {pageSlotEnds} from './reading-measurements.js';
+import { Tab, TabStopType, BorderStyle, Paragraph, TextRun, OnOffElement, XmlComponent,XmlAttributeComponent,LineRuleType, ExternalHyperlink, InternalHyperlink, type ParagraphChild, type IRunOptions, type IRunStylePropertiesOptions } from 'docx';
 import type { ExportIntent, EffectiveStyle, Result } from './types.js';
 import { capture, fail } from './types.js';
 import { requireGenuineIntent } from './profile.js';
@@ -109,13 +110,17 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
             });
         } flushPlain();return out; }
         const nav = options.navigation, fields = block.spans.some(s => s.type === 'system-page-field');
-        if (fields && nav && (!nav.inBand || source.props.pageFieldLayout !== 'compact'))
-            fail('DOCX_CAPABILITY_UNSUPPORTED', path, 'Native page fields require a compact band block; fixed-width field slots are unverified', nodeId);
+        const slots=pageSlotEnds(intent,scope,nodeId);
+        if (fields && nav && (!nav.inBand || source.props.pageFieldLayout !== 'compact' && !slots))
+            fail('DOCX_CAPABILITY_UNSUPPORTED', path, 'Native fields require compact or measured band slots', nodeId);
+        const tabStops=slots?.map(position=>({type:TabStopType.RIGHT,position}));
         if (!(fields && nav?.hideNumbers))
             for (const span of block.spans) {
                 if (span.type === 'system-page-field') {
-                    if (nav && ownsPoint(block.text, start, end, span.range[0]))
+                    if (nav && ownsPoint(block.text, start, end, span.range[0])){
+                        if(slots)children.push(new TextRun({...run,children:[new Tab()]}));
                         children.push(pageField(span.field!, run, nav,exact?baseline.positionHalfPoints:undefined));
+                    }
                     continue;
                 }
                 const a = Math.max(start, span.range[0]), b = Math.min(end, span.range[1]);
@@ -147,7 +152,7 @@ export function buildTextParagraph(intent: ExportIntent, nodeId: string, options
         const ordinary = options.ordinaryBodyOrCell === true && scope === 'nodes' && !fixed && !fields && !source.props.toc && start === 0 && end === block.text.length && !options.keepNext && !options.keepLines;
         const stroke = {style: BorderStyle.SINGLE, size: 4, color: '000000', space: 1};
         const outline = source.props.outline ? {indent: {left: 40, right: 40}, border: {top: stroke, right: stroke, bottom: stroke, left: stroke}} : {};
-        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...outline, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact||options.measuredLines ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
+        const paragraph = sourceParagraph(intent,nodeId,ordinary,{ children, run, ...(tabStops?{tabStops}:{}), ...outline, ...(ordinary ? { widowControl: false } : {}), ...(options.keepNext !== undefined ? { keepNext: options.keepNext } : {}), ...(options.keepLines !== undefined ? { keepLines: options.keepLines } : {}), ...(source.props.toc ? { outlineLevel: source.props.toc.level - 1 } : {}), alignment: source.props.textAlign ?? 'left', spacing: { before: options.spaceBeforeTwips ?? 0, after: options.spaceAfterTwips ?? 0, line: twips, lineRule: fixed||exact||options.measuredLines ? LineRuleType.EXACT : LineRuleType.AT_LEAST } });
         return { paragraph, receipt: { nodeId, logicalText: block.text.slice(start, end), font: style.font, line: { rule: fixed||exact||options.measuredLines ? 'exact' : 'atLeast', twips }, visualVerified: false } };
     });
 }

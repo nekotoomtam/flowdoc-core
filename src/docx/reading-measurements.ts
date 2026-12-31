@@ -1,4 +1,5 @@
 import {paperSizePt} from '../composition/paperSize.js';
+import {measurePageFieldText} from '../layout/measurePageFieldText.js';
 import {measureText} from '../layout/measureText.js';
 import type {TextRuntime} from '../layout/textFlow.js';
 import {requireGenuineIntent} from './profile.js';
@@ -8,6 +9,10 @@ import {toPoints} from './units.js';
 import {hasCompoundTableStroke} from '../composition/strokeStyle.js';
 import {frameBox} from '../composition/frame.js';
 interface Extent {height:number;firstLineHeight:number;lines:number;}
+const fixedSlots=new WeakMap<ExportIntent,Map<string,readonly number[]>>();
+export function pageSlotEnds(intent:ExportIntent,scope:string,id:string){
+ return fixedSlots.get(intent)?.get(JSON.stringify([scope,id]));
+}
 const records=new WeakMap<ExportIntent,ReadonlyMap<string,Extent>>();
 const key=(scope:string,id:string,width:number,start=0)=>JSON.stringify([scope,id,width,start]);
 export function measuredReadingExtent(intent:ExportIntent,scope:string,id:string,width:number,start=0){requireGenuineIntent(intent);return records.get(intent)?.get(key(scope,id,width,start));}
@@ -61,6 +66,7 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
  for(const t of intent.tables){if(t.scope!=='nodes')continue;const n=nodes[t.nodeId];for(const rid of n.rowIds){if(hasCompoundTableStroke(n))row(n,rid);for(const cid of nodes[rid].cellIds){const c=nodes[cid],index=nodes[rid].cellIds.indexOf(cid),col=c.props.columnIndex??index,span=c.props.colSpan??1,pad=t.cells.find(v=>v.nodeId===cid)!.paddingTwips;slot(c.childIds,(t.columnTwips.slice(col,col+span).reduce((a,b)=>a+b,0)-pad.left-pad.right)/20);}}
   for(const g of n.rowGroups??[])if(g.keepStart&&g.prefixRowIds.length)for(const rid of [...n.rowIds.slice(0,n.props.repeatHeaderRows?n.props.headerRowCount:0),...g.prefixRowIds,g.firstMemberRowId])row(n,rid);
  }
+ const slots=new Map<string,readonly number[]>();
  const result=new Map<string,Extent>();let units=0,calls=0;
  const check=()=>{if(signal?.aborted)fail('DOCX_CANCELLED','options.signal','Cancelled during reading measurement');};
  const measuredRuntime={...runtime,shape:async(...args:Parameters<TextRuntime['shape']>)=>{check();units+=args[0].length;if(++calls>32768||units>4194304)fail('DOCX_OUTPUT_BUDGET_EXCEEDED','reading-measurement','Relationship measurement budget exceeded');return runtime.shape(...args);}};
@@ -74,11 +80,25 @@ export async function prepareReadingMeasurements(intent:ExportIntent,runtime:Tex
   if(block.spans.some(s=>s.type==='system-page-field')){
    const effective=intent.styles[block.styleId]!;let digit='0',advance=-1;
    for(const c of '0123456789'){const s=await measuredRuntime.shape(c,effective.font.id,effective.sizeHalfPoints/2),w=s.glyphs.reduce((n,g)=>n+g.advancePt,0);if(w>advance){digit=c;advance=w;}}
+   if(r.scope!=='nodes'&&node.props.pageFieldLayout!=='compact'){
+    // Match the source slot geometry, leaving the page numbers live in Word.
+    const style=intent.document.styles[node.props.textStyleId]!;
+    // A right tab also aligns the text following the field. Never fold a
+    // trailing label into the reserved space or change compact field layout.
+    if(node.children.at(-1)?.type!=='system-page-field'||block.spans.filter(s=>s.type==='system-page-field').length!==1)
+      fail('DOCX_CAPABILITY_UNSUPPORTED',r.scope+'.'+r.id,'A fixed page slot must end the paragraph',r.id);
+    const measured=await measurePageFieldText(node,style,r.width,measuredRuntime);
+    if(measured.heightPt!==style.lineHeightPt||measured.slots.some(s=>s.widthPt<advance*fieldDigitBudget(intent)||s.yPt!==0))
+      fail('DOCX_GEOMETRY_UNREPRESENTABLE',r.scope+'.'+r.id,'Page fields must fit a single reserved band line',r.id);
+    slots.set(JSON.stringify([r.scope,r.id]),measured.slots.map(s=>Math.round((s.xPt+s.widthPt)*20)));
+    result.set(k,{height:measured.heightPt,firstLineHeight:measured.heightPt,lines:1});
+    continue;
+   }
    copy={...copy,children:copy.children.map((c:any)=>c.type==='system-page-field'?{id:c.id,type:'text',text:digit.repeat(fieldDigitBudget(intent))}:c)};
   }
   const style=intent.document.styles[node.props.textStyleId]!;
   const lines=await measureText(copy,style,Math.max(.05,r.width-1.5),measuredRuntime);check();
   result.set(k,{height:lines.reduce((n,l)=>n+l.heightPt,0),firstLineHeight:lines[0]?.heightPt??0,lines:lines.length});
  }
- check();records.set(intent,result);
+ check();records.set(intent,result);fixedSlots.set(intent,slots);
 }
