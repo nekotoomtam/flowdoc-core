@@ -86,10 +86,10 @@ export async function prepareMetricBaselines(intent:ExportIntent,shaperPath:stri
    if(block.spans.some(span=>span.inlineStyleId)){retain('mixed-inline-style');continue;}
    const size=style.sizeHalfPoints/2,height=style.line.twips/20;
    const band=block.scope!=='nodes',hasPageFields=block.spans.some(s=>s.type==='system-page-field');
-   if(node.props.heightMode==='fixed'||hasPageFields&&(!band||node.props.pageFieldLayout!=='compact')||band&&block.spans.some(s=>s.type!=='text'&&s.type!=='system-page-field')){retain('fixed-or-unbounded-generated-content');continue;}
+   if(node.props.heightMode==='fixed'||hasPageFields&&!band||band&&block.spans.some(s=>s.type!=='text'&&s.type!=='system-page-field')){retain('fixed-or-unbounded-generated-content');continue;}
    if(!block.text.trim()||block.text.split('\n').some(line=>!line.trim())){retain('empty-authored-line');continue;}
    if(!faces.has(style.font.sha256)||![8,12,18].includes(size)||
-       !(Math.abs(height-size*1.5)<1e-6||size===12&&[15.6,16,18,20,24,30].includes(height))){retain('outside-calibrated-font-frame');continue;}
+       !(Math.abs(height-size*1.5)<1e-6||size===12&&([15.6,16,18,20,24,30].includes(height)||band&&hasPageFields&&node.props.pageFieldLayout!=='compact'&&height===22))){retain('outside-calibrated-font-frame');continue;}
    if(!/^[\u0020-\u007e\u0e00-\u0e7f\n]+$/u.test(block.text)){retain('outside-calibrated-script');continue;}
    if(block.text.length>4096||block.text.length>remaining||requests>=256){retain('metric-proof-budget');continue;}
    remaining-=block.text.length;

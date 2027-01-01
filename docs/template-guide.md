@@ -1,4 +1,4 @@
-# FlowDoc Core 0.6.3 template entrypoint
+# FlowDoc Core 0.6.4 template entrypoint
 
 ## Authority Boundary
 
@@ -537,3 +537,7 @@ file names plan for the candidate's cross-repository acceptance boundary.
   historical package or a manually invented checksum.
 - Follow Project Control release rules for the separate Service/plugin gates,
   snapshot/tag/push and installation authorization. These notes do not run them.
+
+## Word page fields in 0.6.4
+
+Current page and total page fields can share one measured Header or Footer line. Word retains editable fields. Verify the layout with the intended fonts after changing a band.
