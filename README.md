@@ -1,6 +1,6 @@
 # FlowDoc Core
 
-Core `0.6.3` supports tables inside authored body columns, table
+Core `0.6.4` supports tables inside authored body columns, table
 offsets and incremental Preview layout. Each table must fit its own column.
 The TypeScript layout path continues long tables across pages. Native DOCX
 keeps the grid editable. See [the template guide](docs/template-guide.md)
@@ -555,3 +555,7 @@ to complete story units (including whole tables):1MiB/20000 elements per unit,
 relationship and cancellation checks apply. These eligibility limits do not
 raise the50000 XML/rels nodes,10000 drawings or32MiB output caps. There is no
 uploaded-DOCX optimizer API or new public receipt/option contract.
+
+## Word page fields in 0.6.4
+
+Current page and total page fields can share one measured Header or Footer line. Word retains editable fields. Verify the layout with the intended fonts after changing a band.
